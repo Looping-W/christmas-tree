@@ -1,0 +1,4075 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="theme-color" content="#04060f" />
+<title>粒子圣诞树 · 元素炸开 → 汇聚成树</title>
+
+<!--
+  ============================================================================
+  粒子圣诞树 · 星海待机 → 星星坠落弹跳 → 螺旋卷星成树 → 手势交互（烟花 / 流光 / 星尘 / 飘雪）
+  ----------------------------------------------------------------------------
+  【运行说明】
+  1. 浏览器（Chrome / Edge / Safari / Firefox 最新版）直接打开本文件即可，
+     不需要本地服务器，不依赖本地图片 / 模型 / 字体。
+  2. 需要联网：Three.js 与后期模块通过 jsDelivr CDN 以 ESM 加载；
+     CDN 不通时页面会给出提示而不是白屏。
+  3. 交互流程（状态机）：
+       STANDBY   开场即一片缓慢旋转的星海：低密度银白粒子铺满视野（含一条倾斜银河带），
+                 底部一条银白粒子带，画面上方悬浮一颗小星星作视觉锚点，提示"点击点亮"。
+                 没有树、没有元素，点击画面任意处开始。
+       鼠标排斥  从 STANDBY 到 GATHER 开始之前一直生效（星海粒子、底部粒子带都会被推开，
+                 推完由弹簧力拉回星海"家"）；GATHER 一开始就完全关闭。
+       GATHER    小星星从上方自由落体砸进星海、弹几下，再沿树形轮廓螺旋上升；
+                 被星星"扫到"的粒子绕树轴旋风卷入树位（错峰，不是一起飞）；
+                 灯带随星星高度逐段点亮，最后落位树顶。
+       TREE      缓慢自转 + 轻微视差 + 点击烟花；鼠标排斥关闭。
+     右上角「重播」可随时回到 STANDBY（树散回星海）。
+  4. 粒子总数：桌面 23500 / 移动 12200（均 ≤ 限制）。移动端自动降粒子数与辉光。
+
+  【代码结构】
+    01 配置与画质档位      01-9 音效（SFX）        01-10 音乐（MUSIC）
+    02 渲染器 / 场景 / 相机        03 程序化贴图          04 着色器与材质
+    06 粒子数据与树形目标          07 主粒子 + 辅助系统   08 状态机与交互
+    09 每帧更新                    10 主循环 / 自适应 / 后期
+    11 手势控制（MediaPipe HandLandmarker · numHands 2）
+  ============================================================================
+-->
+
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+
+  html, body { height: 100%; margin: 0; background: #04060f; overflow: hidden; }
+
+  body {
+    font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+  }
+
+  #stage { position: fixed; inset: 0; }
+  #stage canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+
+  .vignette {
+    position: fixed; inset: 0; pointer-events: none;
+    background:
+      radial-gradient(circle at 50% 46%, rgba(0, 0, 0, 0) 34%, rgba(2, 4, 10, 0.58) 100%),
+      linear-gradient(180deg,
+        rgba(4, 8, 20, 0.50) 0%,
+        rgba(4, 8, 20, 0.00) 24%,
+        rgba(4, 8, 20, 0.00) 80%,
+        rgba(2, 4, 10, 0.42) 100%);
+  }
+
+  .hint {
+    position: fixed;
+    left: 50%;
+    bottom: calc(26px + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%);
+    font-size: 12.5px;
+    line-height: 1.6;
+    letter-spacing: 0.20em;
+    color: rgba(196, 226, 255, 0.62);
+    text-align: center;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.6s ease;
+  }
+  .hint.show { opacity: 1; }
+  .hint .txt { display: inline-block; transition: color 0.4s ease; }
+  .hint.pulse .txt { animation: hintPulse 2.2s ease-in-out infinite; color: rgba(255, 224, 160, 0.92); }
+
+  @keyframes hintPulse {
+    0%, 100% { opacity: 0.55; letter-spacing: 0.20em; }
+    50%      { opacity: 1.00; letter-spacing: 0.24em; }
+  }
+
+  /* 右上角控制列：上两行常驻设置（音效 / 音乐），下两行阶段动作（飘雪 / 重播）
+     四行等宽；标签和图标永不变化，开关是唯一的状态语言，所以行宽永远不变 */
+  .topbar {
+    position: fixed;
+    top: calc(18px + env(safe-area-inset-top, 0px));
+    right: 18px;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    width: 152px;
+  }
+  /* 行容器：收起时高度归零并吃掉自己那一格间距，上面的行永远不动
+     （注意：图例里的 .row 是另一套东西，这里用 .trow 避开） */
+  .trow {
+    max-height: 34px;
+    overflow: hidden;
+    transition: max-height 0.4s ease, margin-top 0.4s ease, opacity 0.4s ease;
+  }
+  .trow.hidden {
+    max-height: 0;
+    margin-top: -8px;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .replay, .pill {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    height: 34px;
+    box-sizing: border-box;
+    padding: 0 14px;
+    border-radius: 999px;
+    background: rgba(12, 24, 48, 0.55);
+    border: 1px solid rgba(140, 200, 255, 0.26);
+    color: rgba(212, 236, 255, 0.86);
+    font-family: inherit;
+    font-size: 12px;
+    letter-spacing: 0.16em;
+    cursor: pointer;
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    transition: background 0.3s ease, border-color 0.3s ease, color 0.3s ease;
+  }
+  .replay:hover, .pill:hover { background: rgba(30, 62, 112, 0.72); border-color: rgba(160, 220, 255, 0.52); }
+  .replay { justify-content: center; }
+
+  .pill { gap: 7px; }
+  .pill svg { width: 13px; height: 13px; flex: none; opacity: 0.72; transition: opacity 0.3s ease; }
+  .pill .lbl { flex: none; }
+  .pill.on svg { opacity: 1; }
+
+  /* 胶囊开关：三个开关共用的唯一状态语言 */
+  .sw {
+    position: relative;
+    flex: none;
+    margin-left: auto;
+    width: 30px;
+    height: 16px;
+    box-sizing: border-box;
+    border-radius: 999px;
+    background: rgba(140, 200, 255, 0.14);
+    border: 1px solid rgba(140, 200, 255, 0.30);
+    transition: background 0.2s ease, border-color 0.2s ease;
+  }
+  .sw i {
+    position: absolute;
+    top: 1px;
+    left: 1px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: rgba(206, 232, 255, 0.48);
+    transition: transform 0.2s ease, background 0.2s ease;
+  }
+  .pill.on .sw { background: rgba(120, 210, 255, 0.50); border-color: rgba(190, 232, 255, 0.62); }
+  .pill.on .sw i { transform: translateX(14px); background: #ffffff; }
+
+  /* 正在放的曲目：挂在控制列下沿，右对齐，自己淡走 */
+  .track {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    margin-top: 8px;
+    width: max-content;
+    max-width: min(420px, 62vw);
+    font-size: 11px;
+    line-height: 1.5;
+    letter-spacing: 0.08em;
+    color: rgba(206, 232, 255, 0.66);
+    text-align: right;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    opacity: 0;
+    transition: opacity 0.7s ease;
+    pointer-events: none;
+  }
+  .track.show { opacity: 1; }
+
+  @media (max-width: 720px) {
+    .topbar { top: calc(12px + env(safe-area-inset-top, 0px)); right: 12px; gap: 6px; width: 136px; }
+    .trow { max-height: 29px; }
+    .trow.hidden { margin-top: -6px; }
+    .replay, .pill { height: 29px; padding: 0 11px; font-size: 11px; letter-spacing: 0.10em; }
+    .pill svg { width: 12px; height: 12px; }
+    .sw { width: 28px; height: 15px; }
+    .sw i { width: 11px; height: 11px; }
+    .pill.on .sw i { transform: translateX(13px); }
+    /* 手机上曲目名不往左伸：右边 136px 里折行，才不会压到树顶的星星 */
+    .track { margin-top: 6px; font-size: 10px; max-width: 100%; white-space: normal; }
+  }
+
+  /* 手势图例（右下角）：手势开启后才出现，不挡树体 */
+  .legend {
+    position: fixed;
+    right: 18px;
+    bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+    z-index: 5;
+    padding: 10px 13px 10px 12px;
+    border-radius: 0;
+    background: rgba(6, 12, 22, 0.86);
+    border: 1px solid rgba(160, 200, 240, 0.16);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42);
+    color: rgba(206, 232, 255, 0.80);
+    font-size: 11.5px;
+    line-height: 1.75;
+    letter-spacing: 0.06em;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateY(6px);
+    transition: opacity 0.5s ease, transform 0.5s ease;
+  }
+  .legend.show { opacity: 1; transform: translateY(0); }
+  .legend .row { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .legend .g {
+    display: inline-flex; align-items: center; gap: 5px; min-width: 58px;
+    color: rgba(255, 220, 150, 0.94);
+    font-size: 11px; letter-spacing: 0.02em;
+  }
+  .legend .g svg { width: 13px; height: 13px; flex: none; }
+  .legend .g .sd {
+    font-style: normal; font-size: 9.5px; letter-spacing: 0; margin-left: -2px;
+    color: rgba(206, 232, 255, 0.46);
+  }
+  .legend .row.dim { opacity: 0.38; }        /* 当前阶段用不上的手势 */
+  @media (max-width: 720px) {
+    .legend { right: 10px; bottom: calc(58px + env(safe-area-inset-bottom, 0px)); padding: 7px 9px; font-size: 10px; line-height: 1.6; }
+    .legend .g { min-width: 50px; font-size: 9.5px; }
+    .legend .g svg { width: 12px; height: 12px; }
+  }
+
+  /* 手势小窗（左上角）：取景器语言 —— 细线、小圆角、无发光、无渐变；整窗可拖 */
+  .cam {
+    position: fixed;
+    top: calc(18px + env(safe-area-inset-top, 0px));
+    left: 18px;
+    width: 240px;
+    height: 180px;
+    border-radius: 0;
+    overflow: hidden;
+    z-index: 6;
+    background: rgba(6, 12, 22, 0.92);
+    border: 1px solid rgba(160, 200, 240, 0.22);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    transition: border-color 0.35s ease, opacity 0.5s ease,
+                width 0.28s ease, height 0.28s ease;
+  }
+  .cam.dragging { cursor: grabbing; }
+  .cam.hidden { opacity: 0; pointer-events: none; }
+  .cam.hit { border-color: rgba(255, 214, 140, 0.85); }   /* 识别命中：只换边框色，不加发光 */
+  .cam video, .cam canvas {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    object-fit: cover;
+    transition: opacity 0.25s ease;
+  }
+  .cam video { transform: scaleX(-1); }
+  .cam canvas { pointer-events: none; }
+
+  .cam-label {
+    position: absolute; left: 7px; right: 7px; bottom: 6px;
+    display: flex; align-items: center;
+    font-size: 11px; letter-spacing: 0.05em;
+    color: rgba(206, 232, 255, 0.92);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.4s ease;
+  }
+  .cam.live .cam-label { opacity: 1; }
+  .cam-label .tag {
+    padding: 2px 7px; border-radius: 0; white-space: nowrap;
+    background: rgba(4, 8, 16, 0.78);
+  }
+
+  /* 手势稳定进度：底边一条 2px 的金线，稳住多久就填多满 */
+  .cam-prog {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
+    pointer-events: none;
+    background: rgba(160, 200, 240, 0.10);
+  }
+  .cam-prog i {
+    display: block; width: 100%; height: 100%;
+    background: rgba(255, 214, 140, 0.95);
+    transform: scaleX(0); transform-origin: left center;
+  }
+
+  .cam-start {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+    border: 0; border-radius: 0; padding: 0; cursor: pointer;
+    background: rgba(6, 12, 22, 0.92);
+    color: rgba(206, 232, 255, 0.84);
+    font: inherit; font-size: 12px; letter-spacing: 0.14em;
+    transition: background 0.25s ease, color 0.25s ease, opacity 0.25s ease;
+  }
+  .cam-start:hover { background: rgba(14, 26, 46, 0.94); color: rgba(234, 246, 255, 0.96); }
+  .cam-start svg { width: 22px; height: 22px; opacity: 0.78; }
+  .cam-start.hidden { display: none; }
+
+  /* 收起 / 展开：不用时缩成一个 40px 的小方块 */
+  .cam-min {
+    position: absolute; top: 0; right: 0; width: 26px; height: 26px;
+    display: flex; align-items: center; justify-content: center;
+    border: 0; padding: 0; background: transparent;
+    color: rgba(206, 232, 255, 0.5); cursor: pointer;
+    transition: color 0.2s ease, background 0.2s ease;
+  }
+  .cam-min:hover { color: rgba(234, 246, 255, 0.95); background: rgba(160, 200, 240, 0.10); }
+  .cam-min svg { width: 12px; height: 12px; }
+  .cam-exp {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    display: none; align-items: center; justify-content: center;
+    border: 0; padding: 0; background: transparent;
+    color: rgba(206, 232, 255, 0.72); cursor: pointer;
+  }
+  .cam-exp svg { width: 18px; height: 18px; }
+  .cam.min { width: 40px; height: 40px; cursor: pointer; }
+  .cam.min video, .cam.min canvas, .cam.min .cam-label, .cam.min .cam-start, .cam.min .cam-prog {
+    opacity: 0; pointer-events: none;
+  }
+  .cam.min .cam-min { display: none; }
+  .cam.min .cam-exp { display: flex; }
+
+  @media (max-width: 720px) {
+    .cam {
+      width: 148px; height: 111px;
+      top: calc(12px + env(safe-area-inset-top, 0px));
+      left: 12px;
+    }
+    .cam-label { font-size: 10px; left: 6px; right: 6px; bottom: 5px; }
+    .cam-start { font-size: 11px; gap: 7px; }
+    .cam-start svg { width: 18px; height: 18px; }
+  }
+
+  .loader {
+    position: fixed; inset: 0; z-index: 10;
+    display: flex; align-items: center; justify-content: center;
+    padding: 0 32px; text-align: center;
+    background: radial-gradient(circle at 50% 45%, #0a1730 0%, #04060f 68%);
+    color: rgba(160, 214, 255, 0.75);
+    font-size: 13px; letter-spacing: 0.28em;
+    transition: opacity 0.9s ease;
+  }
+  .loader.hidden { opacity: 0; pointer-events: none; }
+</style>
+</head>
+
+<body>
+  <div id="stage"></div>
+  <div class="vignette"></div>
+
+  <div class="topbar">
+    <div class="trow">
+      <button id="sndBtn" class="pill on" type="button" aria-pressed="true" title="音效 开 / 关">
+        <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M155.51,24.81a8,8,0,0,0-8.42.88L77.25,80H32A16,16,0,0,0,16,96v64a16,16,0,0,0,16,16H77.25l69.84,54.31A8,8,0,0,0,160,224V32A8,8,0,0,0,155.51,24.81ZM32,96H72v64H32ZM144,207.64,88,164.09V91.91l56-43.55Zm54-106.08a40,40,0,0,1,0,52.88,8,8,0,0,1-12-10.58,24,24,0,0,0,0-31.72,8,8,0,0,1,12-10.58ZM248,128a79.9,79.9,0,0,1-20.37,53.34,8,8,0,0,1-11.92-10.67,64,64,0,0,0,0-85.33,8,8,0,1,1,11.92-10.67A79.83,79.83,0,0,1,248,128Z"/></svg>
+        <span class="lbl">音效</span>
+        <span class="sw" aria-hidden="true"><i></i></span>
+      </button>
+    </div>
+    <div class="trow">
+      <button id="musBtn" class="pill on" type="button" aria-pressed="true" title="音乐 开 / 关">
+        <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M212.92,17.69a8,8,0,0,0-6.86-1.45l-128,32A8,8,0,0,0,72,56V166.08A36,36,0,1,0,88,196V110.25l112-28v51.83A36,36,0,1,0,216,164V24A8,8,0,0,0,212.92,17.69ZM52,216a20,20,0,1,1,20-20A20,20,0,0,1,52,216ZM88,93.75V62.25l112-28v31.5ZM180,184a20,20,0,1,1,20-20A20,20,0,0,1,180,184Z"/></svg>
+        <span class="lbl">音乐</span>
+        <span class="sw" aria-hidden="true"><i></i></span>
+      </button>
+    </div>
+    <div class="trow hidden" id="snowRow">
+      <button id="snowBtn" class="pill" type="button" aria-pressed="false" title="飘雪 开 / 关">
+        <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M223.77,150.09a8,8,0,0,1-5.86,9.68l-24.64,6,6.46,24.11a8,8,0,0,1-5.66,9.8A8.25,8.25,0,0,1,192,200a8,8,0,0,1-7.72-5.93l-7.72-28.8L136,141.86v46.83l21.66,21.65a8,8,0,0,1-11.32,11.32L128,203.31l-18.34,18.35a8,8,0,0,1-11.32-11.32L120,188.69V141.86L79.45,165.27l-7.72,28.8A8,8,0,0,1,64,200a8.25,8.25,0,0,1-2.08-.27,8,8,0,0,1-5.66-9.8l6.46-24.11-24.64-6a8,8,0,0,1,3.82-15.54l29.45,7.23L112,128,71.36,104.54l-29.45,7.23A7.85,7.85,0,0,1,40,112a8,8,0,0,1-1.91-15.77l24.64-6L56.27,66.07a8,8,0,0,1,15.46-4.14l7.72,28.8L120,114.14V67.31L98.34,45.66a8,8,0,0,1,11.32-11.32L128,52.69l18.34-18.35a8,8,0,0,1,11.32,11.32L136,67.31v46.83l40.55-23.41,7.72-28.8a8,8,0,0,1,15.46,4.14l-6.46,24.11,24.64,6A8,8,0,0,1,216,112a7.85,7.85,0,0,1-1.91-.23l-29.45-7.23L144,128l40.64,23.46,29.45-7.23A8,8,0,0,1,223.77,150.09Z"/></svg>
+        <span class="lbl">飘雪</span>
+        <span class="sw" aria-hidden="true"><i></i></span>
+      </button>
+    </div>
+    <div class="trow hidden" id="replayRow">
+      <button id="replay" class="replay" type="button">重播</button>
+    </div>
+    <div id="track" class="track" aria-live="polite"></div>
+  </div>
+
+  <div id="cam" class="cam min">
+    <video id="camVideo" playsinline muted autoplay></video>
+    <canvas id="camCanvas"></canvas>
+    <div class="cam-label"><span class="tag" id="camTag">手势未开启</span></div>
+    <button id="camStart" class="cam-start" type="button">
+      <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M188,48a27.75,27.75,0,0,0-12,2.71V44a28,28,0,0,0-54.65-8.6A28,28,0,0,0,80,60v64l-3.82-6.13a28,28,0,0,0-48.6,27.82c16,33.77,28.93,57.72,43.72,72.69C86.24,233.54,103.2,240,128,240a88.1,88.1,0,0,0,88-88V76A28,28,0,0,0,188,48Zm12,104a72.08,72.08,0,0,1-72,72c-20.38,0-33.51-4.88-45.33-16.85C69.44,193.74,57.26,171,41.9,138.58a6.36,6.36,0,0,0-.3-.58,12,12,0,0,1,20.79-12,1.76,1.76,0,0,0,.14.23l18.67,30A8,8,0,0,0,96,152V60a12,12,0,0,1,24,0v60a8,8,0,0,0,16,0V44a12,12,0,0,1,24,0v76a8,8,0,0,0,16,0V76a12,12,0,0,1,24,0Z"/></svg>
+      <span>开启手势</span>
+    </button>
+    <button id="camMin" class="cam-min" type="button" aria-label="收起小窗" title="收起">
+      <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg>
+    </button>
+    <button id="camExp" class="cam-exp" type="button" aria-label="展开手势小窗" title="手势控制 · 点击展开">
+      <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M188,48a27.75,27.75,0,0,0-12,2.71V44a28,28,0,0,0-54.65-8.6A28,28,0,0,0,80,60v64l-3.82-6.13a28,28,0,0,0-48.6,27.82c16,33.77,28.93,57.72,43.72,72.69C86.24,233.54,103.2,240,128,240a88.1,88.1,0,0,0,88-88V76A28,28,0,0,0,188,48Zm12,104a72.08,72.08,0,0,1-72,72c-20.38,0-33.51-4.88-45.33-16.85C69.44,193.74,57.26,171,41.9,138.58a6.36,6.36,0,0,0-.3-.58,12,12,0,0,1,20.79-12,1.76,1.76,0,0,0,.14.23l18.67,30A8,8,0,0,0,96,152V60a12,12,0,0,1,24,0v60a8,8,0,0,0,16,0V44a12,12,0,0,1,24,0v76a8,8,0,0,0,16,0V76a12,12,0,0,1,24,0Z"/></svg>
+    </button>
+    <div class="cam-prog"><i id="camProg"></i></div>
+  </div>
+
+  <div id="hint" class="hint"><span class="txt" id="hintTxt"></span></div>
+
+  <div id="legend" class="legend">
+    <div class="row" data-ph="STANDBY"><span class="g"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M196,88a27.86,27.86,0,0,0-13.35,3.39A28,28,0,0,0,144,74.7V44a28,28,0,0,0-56,0v80l-3.82-6.13A28,28,0,0,0,35.73,146l4.67,8.23C74.81,214.89,89.05,240,136,240a88.1,88.1,0,0,0,88-88V116A28,28,0,0,0,196,88Zm12,64a72.08,72.08,0,0,1-72,72c-37.63,0-47.84-18-81.68-77.68l-4.69-8.27,0-.05A12,12,0,0,1,54,121.61a11.88,11.88,0,0,1,6-1.6,12,12,0,0,1,10.41,6,1.76,1.76,0,0,0,.14.23l18.67,30A8,8,0,0,0,104,152V44a12,12,0,0,1,24,0v68a8,8,0,0,0,16,0V100a12,12,0,0,1,24,0v20a8,8,0,0,0,16,0v-4a12,12,0,0,1,24,0Z"/></svg>单指</span><span>点亮 · 汇聚成树</span></div>
+    <div class="row" data-ph="TREE"><span class="g"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M234,80.12A24,24,0,0,0,216,72H160V56a40,40,0,0,0-40-40,8,8,0,0,0-7.16,4.42L75.06,96H32a16,16,0,0,0-16,16v88a16,16,0,0,0,16,16H204a24,24,0,0,0,23.82-21l12-96A24,24,0,0,0,234,80.12ZM32,112H72v88H32ZM223.94,97l-12,96a8,8,0,0,1-7.94,7H88V105.89l36.71-73.43A24,24,0,0,1,144,56V80a8,8,0,0,0,8,8h64a8,8,0,0,1,7.94,9Z"/></svg>竖拇指<i class="sd">右</i></span><span>彩色烟花</span></div>
+    <div class="row" data-ph="TREE"><span class="g"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M212.24,30A28,28,0,0,0,161,36.77L148,85.09,135.05,36.77A28,28,0,1,0,81,51.26l9.38,35-8.73-1.68A28,28,0,0,0,56.8,132.38,27.86,27.86,0,0,0,48,152.87V160a80,80,0,0,0,80,80h.61c43.78-.33,79.39-36.62,79.39-80.9v-3.34a55.88,55.88,0,0,0-11.77-34.27L215,51.26A27.8,27.8,0,0,0,212.24,30ZM97.61,38a12,12,0,0,1,22,2.9l14.77,55.15a28,28,0,0,0-14,4.77,2.26,2.26,0,0,0-.16-.26A27.65,27.65,0,0,0,108,90.35L96.42,47.12A11.94,11.94,0,0,1,97.61,38Zm-33.36,71.6a12,12,0,0,1,14.25-9.34l20.71,4a12,12,0,0,1,9.36,14.16,12,12,0,0,1-14.25,9.34l-20.75-4a12,12,0,0,1-9.32-14.15Zm0,40.72a12,12,0,0,1,14-9.37l10.11,2a12,12,0,0,1,9.36,14.15,12,12,0,0,1-14.2,9.35l-10-2a12,12,0,0,1-9.34-14.16ZM192,159.1c0,35.53-28.49,64.64-63.5,64.9a64.08,64.08,0,0,1-61.56-44.78,30.74,30.74,0,0,0,3.48.95h0l10,2a28.33,28.33,0,0,0,5.61.57,28,28,0,0,0,24.16-42.14c.79-.43,1.57-.89,2.32-1.4l.16.26a27.82,27.82,0,0,0,17.78,12l6.32,1.26a36,36,0,0,0,9.53,32.49A8,8,0,0,0,157.71,174a20,20,0,0,1-3.31-23.51,8,8,0,0,0-5.46-11.66l-15.34-3.07a12,12,0,0,1-9.35-14.15h0a12,12,0,0,1,14.18-9.35l21.41,4.28A40.1,40.1,0,0,1,192,155.76Zm7.59-112-16.62,62a55.55,55.55,0,0,0-20-8.28l-2.5-.5L176.4,40.91a12,12,0,1,1,23.18,6.21Z"/></svg>二指<i class="sd">右</i></span><span>金色流光</span></div>
+    <div class="row" data-ph="TREE"><span class="g"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M188,88a27.75,27.75,0,0,0-12,2.71V60a28,28,0,0,0-41.36-24.6A28,28,0,0,0,80,44v6.71A27.75,27.75,0,0,0,68,48,28,28,0,0,0,40,76v76a88,88,0,0,0,176,0V116A28,28,0,0,0,188,88Zm12,64a72,72,0,0,1-144,0V76a12,12,0,0,1,24,0v44a8,8,0,0,0,16,0V44a12,12,0,0,1,24,0v68a8,8,0,0,0,16,0V60a12,12,0,0,1,24,0v68.67A48.08,48.08,0,0,0,120,176a8,8,0,0,0,16,0,32,32,0,0,1,32-32,8,8,0,0,0,8-8V116a12,12,0,0,1,24,0Z"/></svg>张开<i class="sd">右</i></span><span>炸开成星尘</span></div>
+    <div class="row" data-ph="BURST"><span class="g"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M200,80H184V64a32,32,0,0,0-56-21.13A32,32,0,0,0,72.21,60.42,32,32,0,0,0,24,88v40a104,104,0,0,0,208,0V112A32,32,0,0,0,200,80ZM152,48a16,16,0,0,1,16,16V80H136V64A16,16,0,0,1,152,48ZM88,64a16,16,0,0,1,32,0v40a16,16,0,0,1-32,0ZM40,88a16,16,0,0,1,32,0v16a16,16,0,0,1-32,0Zm176,40a88,88,0,0,1-175.92,3.75A31.93,31.93,0,0,0,80,125.13a31.93,31.93,0,0,0,44.58,3.35,32.21,32.21,0,0,0,11.8,11.44A47.88,47.88,0,0,0,120,176a8,8,0,0,0,16,0,32,32,0,0,1,32-32,8,8,0,0,0,0-16H152a16,16,0,0,1-16-16V96h64a16,16,0,0,1,16,16Z"/></svg>握拳</span><span>收回成树</span></div>
+    <div class="row" data-ph="TREE,BURST"><span class="g"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M188,80a27.79,27.79,0,0,0-13.36,3.4,28,28,0,0,0-46.64-11A28,28,0,0,0,80,92v20H68a28,28,0,0,0-28,28v12a88,88,0,0,0,176,0V108A28,28,0,0,0,188,80Zm12,72a72,72,0,0,1-144,0V140a12,12,0,0,1,12-12H80v24a8,8,0,0,0,16,0V92a12,12,0,0,1,24,0v28a8,8,0,0,0,16,0V92a12,12,0,0,1,24,0v28a8,8,0,0,0,16,0V108a12,12,0,0,1,24,0Z"/></svg>捏合<i class="sd">右</i></span><span>飘雪 开 / 关</span></div>
+  </div>
+  <div class="loader" id="loader">正在点亮这棵树 …</div>
+
+  <script>
+    window.__treeBooted = false;
+    setTimeout(function () {
+      if (window.__treeBooted) return;
+      var el = document.getElementById('loader');
+      if (el) el.textContent = 'Three.js 加载失败 · 请检查网络（需要访问 fastly.jsdelivr.net）';
+    }, 8000);
+  </script>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://fastly.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://fastly.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+
+  <script type="module">
+  import * as THREE from 'three';
+  import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+  import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+  import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+  import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+  window.__treeBooted = true;
+
+  /* ==========================================================================
+     01 配置与画质档位
+     ========================================================================== */
+  const IS_MOBILE = (() => {
+    const ua = navigator.userAgent || '';
+    if (/Android|iPhone|iPad|iPod|HarmonyOS|Mobile/i.test(ua)) return true;
+    if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) return true;
+    return Math.min(window.innerWidth, window.innerHeight) < 640;
+  })();
+
+  // 粒子总数：桌面 18500 + 5000 = 23500；移动 9900 + 2300 = 12200
+  // hero 数量与 v1 的树体 + 彩灯一致（桌面 17000 + 1500，移动 9000 + 900），保证树的通透感
+  const QUALITY = IS_MOBILE
+    ? { hero: 9900, snow: 600, ring: 500, dust: 200, burst: 400, ground: 800,
+        maxDPR: 1.6, composerDPR: 1.25, scale: 26,
+        bloom: { strength: 0.36, radius: 0.45, threshold: 0.70 } }
+    : { hero: 18500, snow: 1400, ring: 1000, dust: 400, burst: 800, ground: 1400,
+        maxDPR: 1.75, composerDPR: 1.5, scale: 24,
+        bloom: { strength: 0.62, radius: 0.48, threshold: 0.60 } };
+
+  // 彩灯粒子占比：桌面 1500 / 18500，移动 900 / 9900
+  const LIGHT_SHARE = IS_MOBILE ? 0.091 : 0.081;
+
+  const CONFIG = {
+    treeHeight: 9.0,
+    treeRadius: 3.15,
+    baseY: -4.4,
+    rotateSpeed: 0.16,     // TREE 阶段自转（弧度/秒）
+    breath: 0.014,
+    parallax: 1.15,
+    // 状态机时间
+    seaMin: 2.5,           // 旧星海停留时长（保留参数，开场待机不再定时）
+    seaMax: 3.0,
+    resetDur: 1.15,
+    // 汇聚：星星掉落弹地 → 螺旋上升 → 落位
+    starFall: 1.35,
+    spiralDur: 3.6,
+    dockDur: 0.75,
+    spiralTurns: 3.0,      // 星星螺旋圈数
+    swirlTurns: 1.0,       // 粒子被卷入时绕树轴的圈数
+    // 星海
+    seaSpring: 1.15,       // 星海引导力（把团块拉散成星海）
+    seaDamp: 1.6,
+    seaSpin: 0.055,        // 星海整体旋转（弧度/秒）
+    // 爆裂悬浮（右手张开 → 悬浮 → 握拳收回）
+    burstOut: 0.50,        // 向外冲出的时长
+    burstSpring: 0.80,     // 悬浮时把粒子拉回"炸开位"的引导力
+    burstDamp: 2.0,
+    burstSpin: 0.075,      // 悬浮云团整体旋转（弧度/秒）
+    regroupDur: 1.45,      // 握拳收回成树的总时长
+    regroupSwirl: 0.85,    // 收回时绕树轴的圈数
+    // 金色流光（右手二指）：沿彩灯螺旋从树底爬到树顶
+    cometDur: 1.45,
+    cometTail: 0.26        // 尾巴长度（占整条路径的比例）
+  };
+
+  const TREE_TOP_Y = CONFIG.baseY + CONFIG.treeHeight;   // 4.6
+
+  const PHASE = {
+    STANDBY: 'STANDBY',   // 开场：全屏星海待机，等一次点击
+    GATHER: 'GATHER',     // 星星落下 → 螺旋上升 → 卷星海成树
+    TREE: 'TREE',
+    BURST: 'BURST',       // 树被炸开，粒子悬浮在半空（鼠标可推开）→ 握拳收回
+    REGROUP: 'REGROUP',   // 握拳：从悬浮位螺旋收回成树
+    RESET: 'RESET'        // 重播：退回星海待机
+  };
+
+
+  /* ==========================================================================
+     01-9 音效（纯代码合成，零音频文件）
+     - 浏览器策略：没有用户手势之前 AudioContext 是挂起的，所以必须由第一次点击解锁
+     - 音乐不走这里：file:// 下媒体元素接不进 Web Audio，音乐用独立的 <audio>
+     - 全部声音 = 振荡器 / 代码生成的噪声 + 滤波器 + 包络；混响的脉冲响应也是代码生成的
+     ========================================================================== */
+  const SFX = (function () {
+    let ctx = null;
+    let master = null, sfxBus = null, ambBus = null, revSend = null;
+    let noiseBuf = null;
+    let on = true;
+    let standby = false, twTimer = 0, pad = null;
+    const lastAt = {};
+
+    /* ---------- 基础设施 ---------- */
+    function makeNoise(sec) {
+      const n = Math.floor(ctx.sampleRate * sec);
+      const buf = ctx.createBuffer(1, n, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+      return buf;
+    }
+    function makeImpulse(sec, decay) {          // 指数衰减的白噪声 = 一个简单的混响脉冲响应
+      const n = Math.floor(ctx.sampleRate * sec);
+      const buf = ctx.createBuffer(2, n, ctx.sampleRate);
+      for (let c = 0; c < 2; c++) {
+        const d = buf.getChannelData(c);
+        for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, decay);
+      }
+      return buf;
+    }
+
+    function init() {
+      if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return true; }
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return false;
+      try { ctx = new AC(); } catch (e) { ctx = null; return false; }
+
+      // 总线：sfx / amb → master → 压缩器（多个音效叠在一起时兜底，不削波）→ 输出
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -14; comp.knee.value = 20; comp.ratio.value = 5;
+      comp.attack.value = 0.004; comp.release.value = 0.20;
+      comp.connect(ctx.destination);
+
+      master = ctx.createGain();
+      master.gain.value = on ? 0.9 : 0;
+      master.connect(comp);
+
+      sfxBus = ctx.createGain(); sfxBus.gain.value = 1.0; sfxBus.connect(master);
+      ambBus = ctx.createGain(); ambBus.gain.value = 0.5; ambBus.connect(master);
+
+      const conv = ctx.createConvolver();
+      conv.buffer = makeImpulse(2.8, 2.6);
+      const ret = ctx.createGain(); ret.gain.value = 0.5;
+      conv.connect(ret); ret.connect(master);
+      revSend = ctx.createGain(); revSend.gain.value = 1.0; revSend.connect(conv);
+
+      noiseBuf = makeNoise(2.0);
+      if (ctx.state === 'suspended') ctx.resume();
+      return true;
+    }
+
+    /* 包络：点列表 [[相对秒, 增益, 'lin'?], ...]；默认指数插值，'lin' 为线性 */
+    function envGain(t0, pts) {
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      for (let i = 0; i < pts.length; i++) {
+        const tt = t0 + pts[i][0];
+        const vv = Math.max(pts[i][1], 0.0001);
+        if (pts[i][2] === 'lin') g.gain.linearRampToValueAtTime(vv, tt);
+        else                     g.gain.exponentialRampToValueAtTime(vv, tt);
+      }
+      return g;
+    }
+    function route(node, o) {
+      node.connect(o.dest || sfxBus);
+      if (o.rev) { const s = ctx.createGain(); s.gain.value = o.rev; node.connect(s); s.connect(revSend); }
+    }
+
+    /* 一个带包络的振荡器 */
+    function tone(o) {
+      const t0 = o.t;
+      const osc = ctx.createOscillator();
+      osc.type = o.type || 'sine';
+      osc.frequency.setValueAtTime(o.f0, t0);
+      if (o.f1) osc.frequency.exponentialRampToValueAtTime(o.f1, t0 + (o.glide || o.dur));
+      if (o.vib) {                                   // 颤音：让长音不那么"电子"
+        const lfo = ctx.createOscillator(), lg = ctx.createGain();
+        lfo.frequency.value = o.vib; lg.gain.value = o.vibDepth || 8;
+        lfo.connect(lg); lg.connect(osc.frequency);
+        lfo.start(t0); lfo.stop(t0 + o.dur + 0.1);
+      }
+      const g = envGain(t0, o.env);
+      osc.connect(g); route(g, o);
+      osc.start(t0); osc.stop(t0 + o.dur + 0.1);
+    }
+    /* 一段带包络的滤波噪声 */
+    function hiss(o) {
+      const t0 = o.t;
+      const src = ctx.createBufferSource();
+      src.buffer = noiseBuf; src.loop = true;
+      const flt = ctx.createBiquadFilter();
+      flt.type = o.type || 'bandpass';
+      flt.frequency.setValueAtTime(o.f0, t0);
+      if (o.f1) flt.frequency.exponentialRampToValueAtTime(o.f1, t0 + (o.glide || o.dur));
+      flt.Q.value = o.q || 1.0;
+      const g = envGain(t0, o.env);
+      src.connect(flt); flt.connect(g); route(g, o);
+      src.start(t0, Math.random() * 1.5); src.stop(t0 + o.dur + 0.1);
+    }
+
+    /* 同名音效在 gap 秒内不重复触发（手势抖动时不会连发） */
+    function ready(name, gap) {
+      if (!ctx || !on) return false;
+      if (ctx.state === 'suspended') ctx.resume();
+      if (name) {
+        const t = ctx.currentTime;
+        if (lastAt[name] !== undefined && t - lastAt[name] < (gap || 0.04)) return false;
+        lastAt[name] = t;
+      }
+      return true;
+    }
+
+    /* 待机阶段的零星"叮"：五声音阶里随机挑一个，很轻 */
+    const TW_SCALE = [1567.98, 1760.00, 2093.00, 2349.32, 2637.02, 3135.96];
+    function twLoop() {
+      twTimer = 0;
+      if (!standby) return;
+      api.twinkle();
+      twTimer = setTimeout(twLoop, 2600 + Math.random() * 4200);
+    }
+
+    const api = {
+      /* 第一次用户手势时调用：创建 / 恢复 AudioContext */
+      unlock: function () { init(); },
+      get on() { return on; },
+      setOn: function (v) {
+        on = !!v;
+        if (master) master.gain.setTargetAtTime(on ? 0.9 : 0, ctx.currentTime, 0.03);
+      },
+      suspend: function () { if (ctx && ctx.state === 'running') ctx.suspend(); },
+      resume:  function () { if (ctx && ctx.state === 'suspended') ctx.resume(); },
+
+      /* ---------- 待机阶段：深空垫底 + 零星星点 ---------- */
+      standby: function (want) {
+        standby = !!want;
+        if (!ctx) return;
+        const t = ctx.currentTime;
+        if (standby && !pad) {
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.linearRampToValueAtTime(0.04, t + 1.6);
+          const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 320;
+          const o1 = ctx.createOscillator(), o2 = ctx.createOscillator();
+          o1.type = 'triangle'; o2.type = 'triangle';
+          o1.frequency.value = 110; o2.frequency.value = 164.81;
+          o1.connect(lp); o2.connect(lp); lp.connect(g); g.connect(ambBus);
+          o1.start(t); o2.start(t);
+          pad = { g: g, o1: o1, o2: o2 };
+        } else if (!standby && pad) {
+          const p = pad; pad = null;
+          p.g.gain.cancelScheduledValues(t);
+          p.g.gain.setValueAtTime(Math.max(p.g.gain.value, 0.0001), t);
+          p.g.gain.linearRampToValueAtTime(0.0001, t + 0.8);
+          p.o1.stop(t + 0.9); p.o2.stop(t + 0.9);
+        }
+        if (standby && !twTimer) twTimer = setTimeout(twLoop, 1800);
+        if (!standby && twTimer) { clearTimeout(twTimer); twTimer = 0; }
+      },
+      twinkle: function () {
+        if (!ready('twinkle', 0.3)) return;
+        const f = TW_SCALE[(Math.random() * TW_SCALE.length) | 0];
+        tone({ t: ctx.currentTime + 0.02, f0: f, dur: 0.7,
+               env: [[0.01, 0.035], [0.7, 0.0001]], rev: 0.7, dest: ambBus });
+      },
+
+      /* ---------- 汇聚成树：落 → 弹 → 升 → 亮 → 收，成树那一下由 treeDone 收尾 ---------- */
+      gather: function () {
+        if (!ready('gather', 0.5)) return;
+        const t  = ctx.currentTime + 0.02;
+        const FALL = CONFIG.starFall, SPIRAL = CONFIG.spiralDur, DOCK = CONFIG.dockDur;
+
+        // 0.00 点击点亮：一声清脆的"叮"
+        tone({ t: t, type: 'triangle', f0: 1567.98, dur: 0.55, env: [[0.006, 0.16], [0.55, 0.0001]], rev: 0.5 });
+        tone({ t: t, f0: 3135.96, dur: 0.35, env: [[0.004, 0.05], [0.35, 0.0001]], rev: 0.4 });
+
+        // 0.00–1.35 星星下落：下行滑音，音量渐强
+        tone({ t: t, f0: 1200, f1: 300, glide: FALL, dur: FALL + 0.05, vib: 6, vibDepth: 9,
+               env: [[FALL * 0.85, 0.09, 'lin'], [FALL + 0.05, 0.0001]] });
+
+        // 0.55 落地弹地：低频"咚" + 一记短噪声
+        tone({ t: t + STAR_IMPACT_T, f0: 92, f1: 46, dur: 0.32, env: [[0.008, 0.45], [0.32, 0.0001]] });
+        hiss({ t: t + STAR_IMPACT_T, type: 'lowpass', f0: 900, q: 0.7, dur: 0.06,
+               env: [[0.004, 0.22], [0.06, 0.0001]] });
+
+        // 1.35 起 螺旋上升：一串越走越快的八音盒琶音（不用滑音），最后滚成一串
+        const ts = t + FALL;
+        const SPAN = SPIRAL + DOCK * 0.88;
+        const ARP = [261.63, 293.66, 329.63, 392.00, 440.00, 523.25, 587.33, 659.25,
+                     783.99, 880.00, 1046.50, 1174.66, 1318.51, 1567.98];
+        for (let i = 0; i < ARP.length; i++) {
+          const u  = i / (ARP.length - 1);
+          const at = ts + SPAN * (1 - Math.pow(1 - u, 1.3));   // 开头一个个来，越走越快，但始终是分开的音
+          const f  = ARP[i], d = 0.72 - u * 0.50;             // 后面的音越来越短，滚起来不糊
+          tone({ t: at, f0: f, dur: d, env: [[0.005, 0.085], [d, 0.0001, 'lin']], rev: 0.5 });
+          tone({ t: at, f0: f * 2, dur: d * 0.55, env: [[0.004, 0.028], [d * 0.55, 0.0001, 'lin']], rev: 0.4 });
+        }
+
+        // 1.35–4.95 粒子被卷入的"沙沙"：只有噪声，没有音高
+        hiss({ t: ts, type: 'bandpass', f0: 420, f1: 2400, glide: SPIRAL, q: 1.4, dur: SPIRAL,
+               env: [[0.5, 0.06, 'lin'], [SPIRAL - 0.4, 0.075, 'lin'], [SPIRAL, 0.0001]] });
+
+        // 三螺旋灯带逐段点亮：三声轻"叮"，音高递增
+        const bells = [1046.50, 1318.51, 1567.98];
+        for (let i = 0; i < 3; i++) {
+          tone({ t: ts + SPIRAL * (0.12 + i * 0.30), f0: bells[i], dur: 0.5,
+                 env: [[0.006, 0.055], [0.5, 0.0001]], rev: 0.6 });
+        }
+
+        // 3.33 起 地面光环 / 雪地光晕浮现：低频 pad 淡入，一直托到成树
+        const tp = ts + SPIRAL * 0.55;
+        const pEnd = SPIRAL * 0.45 + DOCK;
+        tone({ t: tp, type: 'triangle', f0: 110, dur: pEnd + 0.6,
+               env: [[1.2, 0.07, 'lin'], [pEnd, 0.07, 'lin'], [pEnd + 0.6, 0.0001, 'lin']] });
+        tone({ t: tp, type: 'triangle', f0: 164.81, dur: pEnd + 0.6,
+               env: [[1.2, 0.05, 'lin'], [pEnd, 0.05, 'lin'], [pEnd + 0.6, 0.0001, 'lin']] });
+
+        // 4.95–5.70 落位：噪声反向 swell，把张力顶上去（不加滑音）
+        const td = ts + SPIRAL;
+        hiss({ t: td, type: 'bandpass', f0: 400, f1: 900, q: 1.2, dur: DOCK,
+               env: [[DOCK * 0.92, 0.10, 'lin'], [DOCK, 0.0001, 'lin']] });
+      },
+
+      /* 成树：明亮的和弦 + 高频"闪"。从汇聚过来是重音，从收回过来是轻音 */
+      treeDone: function (fromGather) {
+        if (!ready('treeDone', 0.3)) return;
+        const t = ctx.currentTime + 0.02;
+        const pk = fromGather ? 0.11 : 0.07;
+        const dur = fromGather ? 2.6 : 1.5;
+        const CH = [261.63, 392.00, 587.33, 659.25];        // C–G–D–E
+        for (let i = 0; i < CH.length; i++) {
+          tone({ t: t + i * 0.012, f0: CH[i], dur: dur, env: [[0.02, pk], [dur, 0.0001]], rev: 0.8 });
+        }
+        if (fromGather) {
+          hiss({ t: t, type: 'highpass', f0: 8000, q: 0.7, dur: 0.09,
+                 env: [[0.004, 0.13], [0.09, 0.0001]] });
+        }
+      },
+
+      /* ---------- 烟花火箭：起飞"噗" → 上升"嘶——" → 到顶"砰" ----------
+         全程只有噪声（带通中心频率往上走），不加带音高的哨音——那条哨音就是滑音 */
+      rocket: function (dur) {
+        if (!ready('rocket', 0.06)) return;
+        const t = ctx.currentTime + 0.01;
+        const d = Math.max(0.3, dur || 0.85);
+        // 起飞那一下"噗"
+        hiss({ t: t, type: 'bandpass', f0: 600, f1: 3000, glide: 0.15, q: 1.3, dur: 0.17,
+               env: [[0.01, 0.12], [0.17, 0.0001]] });
+        // 上升的"嘶——"：带通中心频率跟着火箭往上走
+        hiss({ t: t, type: 'bandpass', f0: 1300, f1: 4200, glide: d, q: 0.9, dur: d,
+               env: [[0.06, 0.16, 'lin'], [d - 0.04, 0.09, 'lin'], [d, 0.0001, 'lin']] });
+        // 一点高频的火星
+        hiss({ t: t, type: 'highpass', f0: 5000, q: 0.7, dur: d,
+               env: [[0.1, 0.022, 'lin'], [d - 0.04, 0.014, 'lin'], [d, 0.0001, 'lin']] });
+      },
+      /* ---------- 烟花炸开 ----------
+         全部是噪声、没有音高。之前像敲鼓，是因为"低频一下就起来、又很快收住"——
+         那正是鼓的形状。烟花要的是：一下脆的 → 一大片慢慢散开的气浪 → 拖很长的余震 → 噼啪。
+         压在背景音乐上会打架，所以整体压小一圈、尾巴也收短，别把音乐盖住 */
+      boom: function () {
+        if (!ready('boom', 0.06)) return;
+        const t = ctx.currentTime + 0.005;
+        // 1) 起爆的"啪"：极短的高频噪声，只管那一下脆的
+        hiss({ t: t, type: 'highpass', f0: 2500, q: 0.5, dur: 0.04,
+               env: [[0.002, 0.24], [0.04, 0.0001]], rev: 0.25 });
+        // 2) 气浪"嘭——"：很宽的带通（Q 低 = 不共振、不像鼓皮），中心频率只缓缓下沉，尾巴拖长
+        hiss({ t: t + 0.004, type: 'bandpass', f0: 1200, f1: 480, glide: 1.0, q: 0.45, dur: 1.4,
+               env: [[0.012, 0.44], [0.22, 0.17], [0.7, 0.06], [1.4, 0.0001]], rev: 1.0 });
+        // 3) 低频余震：慢慢起来（0.14s 才到峰值）再慢慢散，所以是"轰——"不是"咚"
+        hiss({ t: t + 0.02, type: 'lowpass', f0: 280, q: 0.5, dur: 1.2,
+               env: [[0.14, 0.16, 'lin'], [1.2, 0.0001]], rev: 0.5 });
+        // 4) 火星噼啪：越来越稀的一串短脉冲（少一点，不然压在音乐的镲片上）
+        for (let i = 0; i < 22; i++) {
+          const p = Math.random();
+          const dt = 0.05 + Math.pow(p, 1.7) * 1.3;          // 前面密、后面稀
+          const d = 0.012 + Math.random() * 0.024;
+          hiss({ t: t + dt, type: 'highpass', f0: 3200 + Math.random() * 4300, q: 0.8, dur: d,
+                 env: [[0.002, (0.06 + Math.random() * 0.07) * (1 - p * 0.6)], [d, 0.0001]],
+                 rev: 0.35 });
+        }
+        // 5) 远处传回来的回声：更晚、更闷、更轻（0.28s 太近，会听成第二下鼓）
+        hiss({ t: t + 0.42, type: 'lowpass', f0: 700, f1: 260, glide: 0.6, q: 0.5, dur: 0.9,
+               env: [[0.06, 0.08], [0.9, 0.0001]], rev: 1.0 });
+      },
+
+      /* ---------- 金色流光：绕树螺旋往上，一串越走越快的铃音（不用滑音），到树顶一声"叮" ---------- */
+      comet: function (dur) {
+        // 兜底闸门：本体实测 1.55s（到 -40dB），2.1s 内不许再响
+        // （手势层 GAP.comet 是 2.4s，这里只防别的入口连发）
+        if (!ready('comet', 2.1)) return;
+        const t = ctx.currentTime + 0.01;
+        const d = dur || CONFIG.cometDur;
+        // 音符一个个蹦上去，越走越快，但始终是分开的音，不连成一条
+        const SC = [523.25, 587.33, 659.25, 783.99, 880.00, 1046.50, 1174.66, 1318.51];
+        for (let i = 0; i < SC.length; i++) {
+          const u  = i / (SC.length - 1);
+          const at = t + d * 0.92 * (1 - Math.pow(1 - u, 1.25));
+          const dd = 0.42 - u * 0.16;
+          tone({ t: at, f0: SC[i], dur: dd, env: [[0.005, 0.075], [dd, 0.0001, 'lin']], rev: 0.5 });
+          tone({ t: at, f0: SC[i] * 2, dur: 0.20, env: [[0.004, 0.024], [0.20, 0.0001, 'lin']], rev: 0.4 });
+        }
+        // 彗核划过空气的"嘶"：只有噪声，没有音高
+        hiss({ t: t, type: 'bandpass', f0: 2600, f1: 5200, glide: d, q: 2.5, dur: d,
+               env: [[0.1, 0.034, 'lin'], [d - 0.1, 0.024, 'lin'], [d, 0.0001, 'lin']] });
+      },
+      ding: function (strong) {
+        if (!ready('ding', 0.08)) return;
+        const t = ctx.currentTime + 0.005;
+        const pk = strong ? 0.15 : 0.09;
+        tone({ t: t, f0: 2093.00, dur: 0.9, env: [[0.004, pk], [0.9, 0.0001]], rev: 0.7 });
+        tone({ t: t, f0: 4186.00, dur: 0.5, env: [[0.003, pk * 0.4], [0.5, 0.0001]], rev: 0.5 });
+      },
+
+      /* ---------- 炸开成星尘：碎星 ----------
+         之前太闷：150→35Hz 的正弦 + 一路扫到 500Hz 的低通，能量全压在 700Hz 以下。
+         现在完全不带低频：一下高频"啪" → 40 颗短促的高音小颗粒前密后疏地散开
+         → 一层明亮的气浪 → 细碎的余辉。颗粒音高取 C 大调五声音阶（C7–E8），
+         又短又带混响，听起来是一串碎水晶而不是一坨噪声 */
+      burstOut: function () {
+        if (!ready('burstOut', 0.4)) return;
+        const t = ctx.currentTime + 0.01;
+        // 1) 起爆的"啪"：极短的高频噪声，只管那一下脆的
+        hiss({ t: t, type: 'highpass', f0: 2400, q: 0.5, dur: 0.06,
+               env: [[0.002, 0.44], [0.06, 0.0001]], rev: 0.3 });
+        // 2) 碎星：40 颗高音小颗粒，前面密、后面疏，0.9 秒内散完
+        const SP = [2093.00, 2349.32, 2637.02, 3135.96, 3520.00, 4186.01, 4698.64, 5274.04];
+        for (let i = 0; i < 40; i++) {
+          const p  = Math.random();
+          const at = t + 0.02 + Math.pow(p, 1.6) * 0.85;
+          const d  = 0.04 + Math.random() * 0.06;
+          const lv = (0.030 + Math.random() * 0.030) * (1 - p * 0.45);
+          tone({ t: at, f0: SP[(Math.random() * SP.length) | 0], dur: d,
+                 env: [[0.003, lv], [d, 0.0001]], rev: 0.6 });
+        }
+        // 3) 气浪：宽带噪声（Q 低 = 不共振），中心频率只缓缓往下沉一点
+        hiss({ t: t + 0.004, type: 'bandpass', f0: 2500, f1: 900, glide: 0.9, q: 0.6, dur: 0.9,
+               env: [[0.01, 0.22], [0.9, 0.0001]], rev: 0.9 });
+        // 4) 余辉：6kHz 以上的细碎闪烁，慢慢浮起来再慢慢散
+        hiss({ t: t + 0.15, type: 'highpass', f0: 6000, q: 0.7, dur: 1.4,
+               env: [[0.2, 0.05, 'lin'], [1.4, 0.0001, 'lin']], rev: 0.8 });
+      },
+
+      /* ---------- 飘雪：只有开关那一下的"沙"，不做持续环境声 ---------- */
+      snow: function (isOn) {
+        if (!ready('snow', 0.2)) return;
+        const t = ctx.currentTime + 0.01;
+        if (isOn) {
+          hiss({ t: t, type: 'highpass', f0: 6000, f1: 3000, glide: 0.5, q: 0.7, dur: 0.5,
+                 env: [[0.02, 0.09], [0.5, 0.0001]], rev: 0.3 });
+          tone({ t: t, f0: 1318.51, dur: 0.32, env: [[0.006, 0.07], [0.32, 0.0001]], rev: 0.4 });
+        } else {
+          hiss({ t: t, type: 'highpass', f0: 3000, f1: 8000, glide: 0.25, q: 0.7, dur: 0.25,
+                 env: [[0.01, 0.07], [0.25, 0.0001]] });
+        }
+      },
+
+      /* ---------- 握拳收回：短促"吸" + 自下而上的一串上行小铃音 ---------- */
+      regroup: function () {
+        if (!ready('regroup', 0.4)) return;
+        const t = ctx.currentTime + 0.01;
+        hiss({ t: t, type: 'bandpass', f0: 3000, f1: 500, glide: 0.3, q: 1.4, dur: 0.32,
+               env: [[0.02, 0.19], [0.32, 0.0001]] });
+        const SC = [523.25, 587.33, 659.25, 783.99, 880.00, 1046.50, 1174.66];
+        for (let i = 0; i < SC.length; i++) {
+          tone({ t: t + 0.15 + i * 0.12, f0: SC[i], dur: 0.4,
+                 env: [[0.006, 0.068 + i * 0.011], [0.4, 0.0001]], rev: 0.5 });
+        }
+      },
+
+      /* ---------- 重播：下行消散，回到星海的静 ---------- */
+      reset: function () {
+        if (!ready('reset', 0.4)) return;
+        const t = ctx.currentTime + 0.01;
+        const d = CONFIG.resetDur;
+        tone({ t: t, f0: 800, f1: 150, glide: d, dur: d, env: [[0.05, 0.09], [d, 0.0001]] });
+        hiss({ t: t, type: 'lowpass', f0: 6000, f1: 300, glide: d, q: 0.6, dur: d,
+               env: [[0.05, 0.05], [d, 0.0001]] });
+      },
+
+      /* ---------- 界面 ---------- */
+      uiOn: function () {                              // 开启手势：两个音的上行确认音
+        if (!ready('uiOn', 0.2)) return;
+        const t = ctx.currentTime + 0.01;
+        tone({ t: t, f0: 1046.50, dur: 0.30, env: [[0.005, 0.09], [0.30, 0.0001]], rev: 0.3 });
+        tone({ t: t + 0.08, f0: 1567.98, dur: 0.35, env: [[0.005, 0.09], [0.35, 0.0001]], rev: 0.3 });
+      },
+      tick: function (soft) {                         // 收起 / 展开 / 拖拽 / 手势触发确认
+        if (!ready('tick', 0.05)) return;
+        tone({ t: ctx.currentTime + 0.005, f0: 1200, dur: 0.04,
+               env: [[0.003, soft ? 0.035 : 0.06], [0.04, 0.0001]] });
+      }
+    };
+    return api;
+  })();
+
+  /* ==========================================================================
+     01-10 音乐（用户自己的音频文件；代码里一个音符都不写）
+     - file:// 下媒体元素接不进 Web Audio（fetch / createMediaElementSource 都被 CORS 拦，
+       后者还会直接输出静音），所以音乐走独立的 <audio>，只用 audio.volume 控制，
+       不跟音效共用压缩器
+     - 阶段编排降级为音量编排：待机不响 → 汇聚时淡入 → 成树满 → 炸开保持满
+       → 收回满 → 重播淡出
+     - 音效大、音乐小：音乐满音量 0.45（音效 1.0）；音效再响也不压音乐，
+       音量只跟开关和阶段走（炸开不压，已确认）
+     ========================================================================== */
+  const MUSIC = (function () {
+    const TRACKS = [
+      { file: 'music/01.mp3', title: 'All I Want for Christmas Is You', artist: 'Mariah Carey' },
+      { file: 'music/02.mp3', title: 'Santa Tell Me',                    artist: 'Ariana Grande' },
+      { file: 'music/03.mp3', title: '첫 눈',                            artist: 'EXO' },
+      { file: 'music/04.mp3', title: 'Last Christmas',                   artist: 'Wham!' }
+    ];
+    const VOL      = 0.45;          // 满音量（成树 / 炸开 / 收回）。音效 1.0 / 音乐 0.45
+
+    let audio = null;
+    let idx = 0, fails = 0, dead = false, shownIdx = -1;
+    let on = true;                  // 右上角「音乐」开关
+    let want = false;               // 当前阶段想不想响
+    let target = 0, tau = 0.25, cur = 0;
+    let timer = 0, lastT = 0, titleTimer = 0;
+
+    function showTitle(msg) {
+      const el = document.getElementById('track');
+      if (!el) return;
+      el.textContent = msg || (TRACKS[idx].artist + ' — ' + TRACKS[idx].title);
+      el.classList.add('show');
+      clearTimeout(titleTimer);
+      titleTimer = setTimeout(function () { el.classList.remove('show'); }, 4500);
+    }
+
+    function tryPlay() {
+      if (!audio || dead || !want || !on || !audio.paused) return;
+      const p = audio.play();
+      if (p && p.catch) p.catch(function () { /* 还没有用户手势：下一次点击 / 按键再试 */ });
+    }
+
+    function load(i) {
+      if (dead) return;
+      idx = ((i % TRACKS.length) + TRACKS.length) % TRACKS.length;
+      ensure().src = TRACKS[idx].file;
+      tryPlay();
+    }
+
+    function ensure() {
+      if (audio) return audio;
+      audio = new Audio();
+      audio.preload = 'auto';
+      audio.volume = 0;
+      audio.src = TRACKS[idx].file;
+      audio.addEventListener('ended', function () { load(idx + 1); });
+      audio.addEventListener('playing', function () {
+        fails = 0;
+        if (shownIdx !== idx) { shownIdx = idx; showTitle(); }
+      });
+      audio.addEventListener('error', function () {
+        fails++;
+        if (fails >= TRACKS.length) {            // 四首都读不到：停掉，别空转
+          dead = true; want = false; target = 0;
+          showTitle('音乐文件读不到（music/01–04.mp3）');
+          return;
+        }
+        load(idx + 1);
+      });
+      return audio;
+    }
+
+    /* 每 50ms 往目标音量靠一步：阶段切换、开关都只改目标，曲线在这里统一算。
+       音量只跟阶段和开关走 —— 音效再响也不压音乐 */
+    function tick() {
+      const now = performance.now();
+      const dt = Math.min(0.2, (now - lastT) / 1000);
+      lastT = now;
+      const g = (on && want) ? target : 0;
+      cur += (g - cur) * (1 - Math.exp(-dt / Math.max(0.02, tau)));
+      if (Math.abs(g - cur) < 0.003) cur = g;
+      if (!audio) return;
+      audio.volume = Math.max(0, Math.min(1, cur));
+      if (cur <= 0.0005 && !want && !audio.paused) audio.pause();   // 淡干净了才停，省得后台空转
+    }
+
+    const api = {
+      get on() { return on; },
+      get audio() { return audio; },
+      get track() { return TRACKS[idx]; },
+      /* 第一次点击 / 按键时调用：把音频元素建出来，并启动音量缓动 */
+      unlock: function () {
+        ensure();
+        if (!timer) { lastT = performance.now(); timer = setInterval(tick, 50); }
+        tryPlay();
+      },
+      setOn: function (v) { on = !!v; if (on) tryPlay(); return on; },
+      /* 阶段切换：只改目标音量与缓动快慢 */
+      phase: function (p) {
+        if (p === 'STANDBY')      { want = false; target = 0;              tau = 0.40; }
+        else if (p === 'GATHER')  { want = true;  target = VOL;            tau = 1.90; tryPlay(); }
+        else if (p === 'TREE')    { want = true;  target = VOL;            tau = 0.22; }
+        else if (p === 'BURST')   { want = true;  target = VOL;            tau = 0.25; }   // 炸开不压音乐
+        else if (p === 'REGROUP') { want = true;  target = VOL;            tau = 0.30; }
+        else if (p === 'RESET')   { want = true;  target = 0;              tau = 0.45; }
+      },
+      next: function () { load(idx + 1); },
+      suspend: function () { if (audio && !audio.paused) audio.pause(); },
+      resume: function () { tryPlay(); }
+    };
+    return api;
+  })();
+
+  /* ==========================================================================
+     02 渲染器 / 场景 / 相机
+     ========================================================================== */
+  const stageEl  = document.getElementById('stage');
+  const loaderEl = document.getElementById('loader');
+  const hintEl   = document.getElementById('hint');
+  const hintTxt  = document.getElementById('hintTxt');
+  const replayEl = document.getElementById('replay');
+  const legendEl = document.getElementById('legend');
+  const snowBtn  = document.getElementById('snowBtn');
+  // 飘雪 / 重播整行收起（不是只把按钮变透明），这样上面的行不会留空位
+  const snowRow   = document.getElementById('snowRow');
+  const replayRow = document.getElementById('replayRow');
+
+  const renderer = new THREE.WebGLRenderer({
+    antialias: false,
+    alpha: false,
+    powerPreference: 'high-performance'
+  });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, QUALITY.maxDPR));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  stageEl.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+
+  const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 300);
+  const camBase    = new THREE.Vector3(0, 1.6, 16);
+  const lookTarget = new THREE.Vector3(0, 0.35, 0);
+
+  const pointerNDC    = new THREE.Vector2(0, 0);
+  const pointerSm     = new THREE.Vector2(0, 0);
+  const pointerTarget = new THREE.Vector2(0, 0);
+  let   pointerActive = false;
+
+  // 深空渐变背景
+  function makeSkyTexture() {
+    const c = document.createElement('canvas');
+    c.width = 16; c.height = 512;
+    const ctx = c.getContext('2d');
+    const g = ctx.createLinearGradient(0, 0, 0, 512);
+    g.addColorStop(0.00, '#050a1a');
+    g.addColorStop(0.30, '#081130');
+    g.addColorStop(0.58, '#0a1230');
+    g.addColorStop(0.80, '#080c1c');
+    g.addColorStop(1.00, '#04060e');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 16, 512);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    return tex;
+  }
+  scene.background = makeSkyTexture();
+
+  // 视口在 z=0 平面上的世界尺寸（用于元素布局、鼠标半径换算）
+  const view = { halfH: 6, halfW: 4.6, worldPerPx: 0.013 };
+
+  /* ==========================================================================
+     03 程序化贴图（全部 Canvas 生成）
+     ========================================================================== */
+  function makeRadialTexture(size, stops) {
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    const ctx = c.getContext('2d');
+    const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    for (let i = 0; i < stops.length; i++) g.addColorStop(stops[i][0], stops[i][1]);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+    const tex = new THREE.CanvasTexture(c);
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.generateMipmaps = false;
+    return tex;
+  }
+
+  function makeStarTexture(size) {
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    const ctx = c.getContext('2d');
+    const cx = size / 2, cy = size / 2;
+
+    const glow = ctx.createRadialGradient(cx, cy, size * 0.02, cx, cy, size * 0.5);
+    glow.addColorStop(0.00, 'rgba(255, 246, 215, 0.55)');
+    glow.addColorStop(0.14, 'rgba(255, 214, 130, 0.20)');
+    glow.addColorStop(0.40, 'rgba(255, 184, 80, 0.055)');
+    glow.addColorStop(1.00, 'rgba(255, 160, 40, 0.00)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, size, size);
+
+    const R = size * 0.40;
+    const r = R * 0.42;
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const ang = -Math.PI / 2 + i * Math.PI / 5;
+      const rad = (i % 2 === 0) ? R : r;
+      const x = cx + Math.cos(ang) * rad;
+      const y = cy + Math.sin(ang) * rad;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+
+    const fill = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
+    fill.addColorStop(0.00, 'rgba(255, 252, 232, 1.00)');
+    fill.addColorStop(0.32, 'rgba(255, 226, 145, 1.00)');
+    fill.addColorStop(0.78, 'rgba(255, 192, 82, 0.96)');
+    fill.addColorStop(1.00, 'rgba(255, 168, 52, 0.88)');
+    ctx.fillStyle = fill;
+    ctx.fill();
+
+    ctx.lineWidth = size * 0.010;
+    ctx.strokeStyle = 'rgba(255, 255, 240, 0.92)';
+    ctx.stroke();
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.generateMipmaps = false;
+    return tex;
+  }
+
+  const TEX = {
+    dot: makeRadialTexture(128, [
+      [0.00, 'rgba(255,255,255,1.00)'],
+      [0.16, 'rgba(255,255,255,0.94)'],
+      [0.34, 'rgba(255,255,255,0.42)'],
+      [0.56, 'rgba(255,255,255,0.13)'],
+      [0.78, 'rgba(255,255,255,0.04)'],
+      [1.00, 'rgba(255,255,255,0.00)']
+    ]),
+    halo: makeRadialTexture(256, [
+      [0.00, 'rgba(255,255,255,0.55)'],
+      [0.22, 'rgba(255,255,255,0.24)'],
+      [0.48, 'rgba(255,255,255,0.08)'],
+      [0.74, 'rgba(255,255,255,0.02)'],
+      [1.00, 'rgba(255,255,255,0.00)']
+    ]),
+    star: makeStarTexture(512)
+  };
+
+  /* ==========================================================================
+     04 着色器与材质
+     ========================================================================== */
+  const FRAGMENT_SHADER = /* glsl */`
+    uniform sampler2D uMap;
+    uniform float uOpacity;
+
+    varying vec3  vColor;
+    varying float vGlow;
+
+    void main() {
+      float a = texture2D(uMap, gl_PointCoord).a;
+      if (a < 0.004) discard;
+      gl_FragColor = vec4(vColor * uOpacity * min(vGlow, 1.7), a);
+    }
+  `;
+
+  /* 主粒子：位置由 CPU 逐帧写入，颜色 / 尺寸在 GPU 里按汇聚进度插值 */
+  const HERO_VERTEX = /* glsl */`
+    uniform float uTime;
+    uniform float uPixelRatio;
+    uniform float uScale;
+    uniform float uTwinkle;
+    uniform float uBlink;
+    uniform float uBreath;
+    uniform float uGather;     // 汇聚已进行的时间（秒），非汇聚阶段为 0
+    uniform float uLight;      // 彩灯点亮进度 0 → 1
+    uniform float uTreeMix;    // 0 元素 / 1 成树，用于让闪烁只在树阶段明显
+    uniform float uSea;        // 0 元素 / 1 星海：星海阶段拉开亮星与暗星的层次
+    uniform float uBurst;      // 0 成树 / 1 炸开悬浮：树粒子向银白发光的雪尘过渡
+
+    attribute vec3  aElemColor;
+    attribute vec3  aTreeColor;
+    attribute float aSizeE;
+    attribute float aSizeT;
+    attribute float aPhase;
+    attribute float aTwk;
+    attribute float aRole;     // 1 = 彩灯
+    attribute float aLightT;   // 彩灯点亮顺序 0 → 1
+    attribute float aDelay;
+    attribute float aDur;
+    attribute float aFree;     // 1 = 已炸开自由漂浮
+    attribute float aSeaT;     // 星海里的亮度层级：0 暗星 … 1 亮星
+
+    varying vec3  vColor;
+    varying float vGlow;
+
+    void main() {
+      vec3 p = position;
+
+      // 呼吸：只有成树后才明显
+      float b = 1.0 + uBreath * uTreeMix * sin(uTime * 0.85 + aPhase * 2.4);
+      p.xz *= b;
+
+      vec4 mv = modelViewMatrix * vec4(p, 1.0);
+      gl_Position = projectionMatrix * mv;
+
+      // 每个粒子自己的汇聚缓动（smoothstep：起步速度为 0、落位速度也为 0），与 CPU 端保持一致
+      float lt = clamp((uGather - aDelay) / aDur, 0.0, 1.0);
+      float e  = lt * lt * (3.0 - 2.0 * lt);
+
+      // 彩灯：按顺序点亮，未点亮时颜色为黑（叠加混合下不可见）
+      float lightF = 1.0;
+      if (aRole > 0.5) {
+        lightF = smoothstep(aLightT - 0.06, aLightT + 0.06, uLight);
+      }
+
+      vec3 cE = aElemColor;
+      // 炸开后向银白统一、稍微压暗：像缓缓飘散的发光雪尘，而不是彩纸屑
+      float lum = max(aElemColor.r, max(aElemColor.g, aElemColor.b));
+      cE = mix(cE, vec3(0.80, 0.86, 1.00) * lum, aFree * 0.55) * mix(1.0, 0.80, aFree);
+      cE *= (1.0 - e * 0.85);
+
+      // 星海：少数亮星更亮更大，多数压成暗星，拉开层次（汇聚后自动失效）
+      float seaF = uSea * (1.0 - e);
+      float tier = aSeaT * aSeaT;
+      cE *= mix(1.0, 0.72 + 1.25 * tier, seaF);
+
+      vec3 cT = aTreeColor * lightF;
+      // 炸开悬浮：树粒子向银白统一、略微压暗 —— 像一团缓缓飘散的发光雪尘，
+      // 握拳收回时再平滑还原成树色（uBurst 由 1 → 0）
+      float lumT = max(cT.r, max(cT.g, cT.b));
+      cT = mix(cT, vec3(0.80, 0.86, 1.00) * lumT, uBurst * 0.58) * mix(1.0, 0.86, uBurst);
+      vColor = mix(cE, cT, e);
+
+      float sz = mix(aSizeE, aSizeT, e) * mix(1.0, 1.15, aFree * (1.0 - e));   // 放大只用于漂浮阶段，成树后回到原大小
+      sz *= 1.0 + 0.22 * uBurst;
+      sz *= mix(1.0, 0.82 + 2.3 * tier * aSeaT, seaF);
+      // 彩灯闪烁慢一些（v1：树体 2.2 / 彩灯 1.5）
+      float blinkSpd = uBlink * mix(1.0, 0.68, step(0.5, aRole));
+      float tw = 1.0 + uTwinkle * mix(0.12, 1.0, uTreeMix) * aTwk
+                     * sin(uTime * blinkSpd + aPhase * 43.0);
+      tw = mix(tw, 1.0 + (tw - 1.0) * 0.5, aFree * (1.0 - e));   // 自由漂浮时闪烁减半，成树后恢复（与 v1 一致）
+      tw = mix(tw, 1.0 + (tw - 1.0) * 0.45, uBurst);             // 炸开悬浮时闪烁再缓一些，避免"灰尘乱闪"
+      tw = mix(tw, 1.0 + (tw - 1.0) * (0.5 + 1.1 * tier), seaF * 0.65);
+
+      // 点亮瞬间"叮"一下：点变大
+      if (aRole > 0.5) {
+        tw *= 1.0 + 1.8 * exp(-abs(uLight - aLightT) * 20.0);
+      }
+      tw = max(tw, 0.1);
+
+      gl_PointSize = clamp(sz * uScale * uPixelRatio * tw / max(-mv.z, 0.1), 0.8, 90.0);
+      vGlow = tw;
+    }
+  `;
+
+  /* 辅助粒子（雪 / 光环 / 星尘 / 烟花）沿用简版着色器 */
+  const SIMPLE_VERTEX = /* glsl */`
+    uniform float uTime;
+    uniform float uPixelRatio;
+    uniform float uScale;
+    uniform float uTwinkle;
+    uniform float uBlink;
+
+    attribute vec3  aColor;
+    attribute float aSize;
+    attribute float aPhase;
+    attribute float aTwk;
+
+    varying vec3  vColor;
+    varying float vGlow;
+
+    void main() {
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      gl_Position = projectionMatrix * mv;
+
+      float blink = max(1.0 + uTwinkle * aTwk * sin(uTime * uBlink + aPhase * 43.0), 0.1);
+      gl_PointSize = clamp(aSize * uScale * uPixelRatio * blink / max(-mv.z, 0.1), 0.8, 72.0);
+
+      vColor = aColor;
+      vGlow  = blink;
+    }
+  `;
+
+  const allMaterials = [];
+
+  function makeMaterial(vertexShader, uniforms, opacity) {
+    const mat = new THREE.ShaderMaterial({
+      uniforms: Object.assign({
+        uTime:       { value: 0 },
+        uPixelRatio: { value: renderer.getPixelRatio() },
+        uScale:      { value: QUALITY.scale },
+        uOpacity:    { value: opacity === undefined ? 1 : opacity },
+        uTwinkle:    { value: 0.9 },
+        uBlink:      { value: 2.2 },
+        uMap:        { value: TEX.dot }
+      }, uniforms || {}),
+      vertexShader: vertexShader,
+      fragmentShader: FRAGMENT_SHADER,
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.AdditiveBlending
+    });
+    allMaterials.push(mat);
+    return mat;
+  }
+
+  function createPoints(count, fill, material) {
+    const data = {
+      count: count,
+      position: new Float32Array(count * 3),
+      color:    new Float32Array(count * 3),
+      size:     new Float32Array(count),
+      phase:    new Float32Array(count),
+      twk:      new Float32Array(count)
+    };
+    fill(data);
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(data.position, 3));
+
+    if (material.isHero) {
+      geo.setAttribute('aElemColor', new THREE.BufferAttribute(data.color, 3));
+    } else {
+      geo.setAttribute('aColor', new THREE.BufferAttribute(data.color, 3));
+    }
+    geo.setAttribute('aSize',  new THREE.BufferAttribute(data.size, 1));
+    geo.setAttribute('aPhase', new THREE.BufferAttribute(data.phase, 1));
+    geo.setAttribute('aTwk',   new THREE.BufferAttribute(data.twk, 1));
+
+    const pts = new THREE.Points(geo, material);
+    pts.frustumCulled = false;
+    return { object: pts, data: data, geometry: geo, material: material };
+  }
+
+  /* ==========================================================================
+     06 粒子数据与树形目标
+     ========================================================================== */
+  const N = QUALITY.hero;
+
+  const pos       = new Float32Array(N * 3);   // 当前位置（写进 buffer）
+  const vel       = new Float32Array(N * 3);   // 速度（星海漂浮）
+  const treeT     = new Float32Array(N * 3);   // 树形目标
+  const elemColor = new Float32Array(N * 3);   // 星海底色（着色器里的 aElemColor）
+  const treeColor = new Float32Array(N * 3);   // 树体 / 彩灯颜色
+
+  const sizeE  = new Float32Array(N);          // 星海阶段的粒子尺寸
+  const sizeT  = new Float32Array(N);
+  const aPhase = new Float32Array(N);
+  const aTwk   = new Float32Array(N);
+  const aRole  = new Float32Array(N);
+  const aLightT = new Float32Array(N);
+  const aDelay = new Float32Array(N);
+  const aDur   = new Float32Array(N);
+  const aSeaT  = new Float32Array(N);  // 星海亮度层级：0 暗星 … 1 亮星
+  const aFree   = new Float32Array(N);  // 恒为 1：粒子始终是自由漂浮的星尘
+
+  // 星海：每颗粒子在星海里的"家"（世界坐标），以及它绕轴旋转的快慢
+  const seaT   = new Float32Array(N * 3);
+  const seaSpd = new Float32Array(N);
+  // 汇聚：粒子被星星"扫到"的时刻（aDelay 在 enterGather 里重算）、触发时的起点
+  const gStart = new Float32Array(N * 3);
+  const trig   = new Uint8Array(N);
+  let   seaBuilt = false;
+
+  function rebuildSeaTargets() {
+    // 银河带：一条倾斜的密集带，其余均匀铺满视野（带深度，形成视差）
+    const tilt = 0.42;
+    const ct = Math.cos(tilt), st = Math.sin(tilt);
+    const hx = view.halfW * 1.28, hy = view.halfH * 1.18;
+
+    for (let i = 0; i < N; i++) {
+      const ix = i * 3;
+      let x, y, z;
+      if (Math.random() < 0.38) {
+        // 银河带：沿带方向均匀，垂直方向高斯分布
+        const u = (Math.random() * 2 - 1) * hx * 1.35;
+        const g = (Math.random() + Math.random() + Math.random() - 1.5) * 1.25;
+        x = u * ct - g * st;
+        y = u * st + g * ct + 0.4;
+        z = (Math.random() - 0.5) * 9 - 1.5;
+      } else {
+        x = (Math.random() * 2 - 1) * hx;
+        y = (Math.random() * 2 - 1) * hy + 0.3;
+        z = -8 + Math.random() * 12;
+      }
+      seaT[ix] = x; seaT[ix + 1] = y; seaT[ix + 2] = z;
+
+      // 离轴越近转得越快：形成一点"较差自转"，像银河的旋臂
+      const r = Math.sqrt(x * x + z * z);
+      seaSpd[i] = 0.65 + 0.75 / (1 + r * 0.22);
+
+      // 亮度层级：6% 亮星、22% 中等，其余暗星
+      const rnd = Math.random();
+      aSeaT[i] = rnd < 0.06 ? 0.78 + Math.random() * 0.22
+                : (rnd < 0.28 ? 0.36 + Math.random() * 0.24 : Math.random() * 0.22);
+    }
+    seaBuilt = true;
+  }
+
+  // 开场状态：把粒子铺到星海的"家"上，并给好颜色 / 尺寸 / 闪烁
+  function seedSea() {
+    const tmp = new THREE.Color();
+    const cSilver = new THREE.Color(0xe9f1ff);
+    const cIce    = new THREE.Color(0xbdd6ff);
+    const cWarm   = new THREE.Color(0xffe8c6);
+    for (let i = 0; i < N; i++) {
+      const ix = i * 3;
+      pos[ix]     = seaT[ix];
+      pos[ix + 1] = seaT[ix + 1];
+      pos[ix + 2] = seaT[ix + 2];
+      vel[ix] = 0; vel[ix + 1] = 0; vel[ix + 2] = 0;
+
+      const rnd = Math.random();
+      tmp.copy(rnd < 0.70 ? cSilver : (rnd < 0.90 ? cIce : cWarm));
+      tmp.multiplyScalar(0.50 + Math.random() * 0.55);
+      elemColor[ix] = tmp.r; elemColor[ix + 1] = tmp.g; elemColor[ix + 2] = tmp.b;
+
+      sizeE[i]  = 0.85 + Math.random() * 0.80;
+      aPhase[i] = Math.random();
+      aTwk[i]   = 0.30 + Math.random() * 0.45;
+      aFree[i]  = 1;
+    }
+  }
+
+  let GATHER_TOTAL = 2.1;
+
+  // 先按当前视口算出相机，再撒星海（星海"家"的位置依赖视口尺寸）
+  layoutCamera();
+  rebuildSeaTargets();
+  seedSea();
+
+  // ---- 06-2 树形目标：圆锥树体 + 螺旋彩灯（左右对称） ----
+  // t: 0 底 → 1 顶。返回该高度处树冠的最大半径系数（乘 treeRadius 得世界半径）
+  function treeProfile(t) {
+    return Math.pow(1 - t, 0.94);     // 经典圆锥轮廓
+  }
+
+  (function buildTreeTargets() {
+    const cBase = new THREE.Color(0x073a2c);
+    const cEmer = new THREE.Color(0x12b072);
+    const cTeal = new THREE.Color(0x2ef0c2);
+    const cCyan = new THREE.Color(0x86f4ff);
+    const cSnow = new THREE.Color(0xdff8ff);
+    const tmp = new THREE.Color();
+
+    // 先按 v1 的配比抽取彩灯粒子
+    const lights = [];
+    for (let i = 0; i < N; i++) {
+      if (Math.random() < LIGHT_SHARE) lights.push(i);
+    }
+    const L = lights.length;
+
+    // v1 的彩灯：三条螺旋 + 加权配色（暖金 44% / 浅金 16% / 红 24% / 冷白 16%）
+    const strands = [
+      { turns: 5.6, off: 0.0 },
+      { turns: 4.3, off: Math.PI * 0.75 },
+      { turns: 6.4, off: Math.PI * 1.35 }
+    ];
+    const perStrand = Math.ceil(L / strands.length);
+    const palette = [
+      { c: new THREE.Color(0xffcf6a), w: 0.44 },
+      { c: new THREE.Color(0xffe6a2), w: 0.16 },
+      { c: new THREE.Color(0xff2444), w: 0.24 },
+      { c: new THREE.Color(0xe8f6ff), w: 0.16 }
+    ];
+    function pickLight() {
+      const r = Math.random();
+      let acc = 0;
+      for (let i = 0; i < palette.length; i++) {
+        acc += palette[i].w;
+        if (r <= acc) return palette[i].c;
+      }
+      return palette[0].c;
+    }
+
+    let li = 0;
+    for (let s = 0; s < strands.length && li < L; s++) {
+      const st = strands[s];
+      for (let j = 0; j < perStrand && li < L; j++, li++) {
+        const t = 0.03 + 0.94 * (j / perStrand);   // 0 底 → 1 顶（两端各留一点）
+        const ang = st.off + t * st.turns * Math.PI * 2;
+        // 贴合树体表面，并略微外扩，避免被树体粒子吞掉
+        const r = CONFIG.treeRadius * treeProfile(t) * 1.06 + 0.06;
+        const idx = lights[li];
+
+        treeT[idx * 3]     = Math.cos(ang) * r + (Math.random() - 0.5) * 0.06;
+        treeT[idx * 3 + 1] = CONFIG.baseY + t * CONFIG.treeHeight + Math.sin(ang * 1.6) * 0.09;
+        treeT[idx * 3 + 2] = Math.sin(ang) * r + (Math.random() - 0.5) * 0.06;
+
+        tmp.copy(pickLight()).multiplyScalar(0.85 + Math.random() * 0.5).multiplyScalar(0.85);   // v1 彩灯不透明度 0.85
+        treeColor[idx * 3]     = tmp.r;
+        treeColor[idx * 3 + 1] = tmp.g;
+        treeColor[idx * 3 + 2] = tmp.b;
+
+        sizeT[idx]   = 1.4 + Math.random() * 1.9;
+        aRole[idx]   = 1;
+        aLightT[idx] = t;
+        aDelay[idx]  = 0.12 + Math.random() * 0.30;
+        aDur[idx]    = 0.95 + Math.random() * 0.40;
+        aTwk[idx]    = 0.55 + Math.random() * 0.45;
+      }
+    }
+
+    // 其余为树体
+    let maxEnd = 0;
+    for (let i = 0; i < N; i++) {
+      if (aRole[i] > 0.5) {
+        maxEnd = Math.max(maxEnd, aDelay[i] + aDur[i]);
+        continue;
+      }
+
+      const t = 1 - Math.sqrt(Math.random());
+      const angle = Math.random() * Math.PI * 2;
+
+      const rMax = CONFIG.treeRadius * treeProfile(t);
+      let shell = 1;
+      if (Math.random() < 0.16) shell = 0.35 + Math.random() * 0.5;   // 少量填在内部
+      else shell = 0.90 + Math.random() * 0.12;                      // 其余贴着树冠外缘
+
+      const r = rMax * (1 + 0.06 * Math.cos(angle * 9 + t * 7.5)) * shell;
+      const y = CONFIG.baseY + t * CONFIG.treeHeight + (Math.random() - 0.5) * 0.16;
+
+      treeT[i * 3]     = Math.cos(angle) * r;
+      treeT[i * 3 + 1] = y;
+      treeT[i * 3 + 2] = Math.sin(angle) * r;
+
+      if (t < 0.50)      tmp.copy(cBase).lerp(cEmer, t / 0.50);
+      else if (t < 0.85) tmp.copy(cEmer).lerp(cTeal, (t - 0.50) / 0.35);
+      else               tmp.copy(cTeal).lerp(cCyan, (t - 0.85) / 0.15);
+
+      tmp.multiplyScalar(0.80 + Math.random() * 0.90);
+      if (Math.random() < 0.035) tmp.lerp(cSnow, 0.75);
+
+      treeColor[i * 3]     = tmp.r;
+      treeColor[i * 3 + 1] = tmp.g;
+      treeColor[i * 3 + 2] = tmp.b;
+
+      const isSnowFlake = Math.random() < 0.035;
+      sizeT[i] = isSnowFlake ? 1.8 + Math.random() * 1.3 : 1.00 + Math.random() * 1.05;
+      aRole[i] = 0;
+      aDelay[i] = (1 - shell) * 0.55 + Math.random() * 0.18;
+      aDur[i]   = 0.95 + Math.random() * 0.45;
+      aTwk[i]   = isSnowFlake ? 0.95 : 0.26 + Math.random() * 0.34;
+
+      maxEnd = Math.max(maxEnd, aDelay[i] + aDur[i]);
+    }
+
+    GATHER_TOTAL = maxEnd + 0.12;   // 占位：真正的时长在 enterGather 里按星星轨迹重算
+  })();
+
+  // 初始状态：全屏星海（开场待机），位置已在 seedSea 里铺好
+
+  /* ==========================================================================
+     07 主粒子对象 + 辅助系统
+     ========================================================================== */
+  const heroUniforms = {
+    uGather:  { value: 0 },
+    uLight:   { value: 0 },
+    uTreeMix: { value: 0 },
+    uSea:     { value: 0 },
+    uBurst:   { value: 0 },                // 0 成树 / 1 炸开悬浮
+    uTwinkle: { value: 0.85 },              // 与 v1 树体材质一致
+    uBreath:  { value: CONFIG.breath }
+  };
+  const heroMat = makeMaterial(HERO_VERTEX, heroUniforms, 1.0);
+  heroMat.isHero = true;
+
+  const heroGeo = new THREE.BufferGeometry();
+  heroGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  heroGeo.setAttribute('aElemColor', new THREE.BufferAttribute(elemColor, 3));
+  heroGeo.setAttribute('aTreeColor', new THREE.BufferAttribute(treeColor, 3));
+  heroGeo.setAttribute('aSizeE',  new THREE.BufferAttribute(sizeE, 1));
+  heroGeo.setAttribute('aSizeT',  new THREE.BufferAttribute(sizeT, 1));
+  heroGeo.setAttribute('aPhase',  new THREE.BufferAttribute(aPhase, 1));
+  heroGeo.setAttribute('aTwk',    new THREE.BufferAttribute(aTwk, 1));
+  heroGeo.setAttribute('aRole',   new THREE.BufferAttribute(aRole, 1));
+  heroGeo.setAttribute('aLightT', new THREE.BufferAttribute(aLightT, 1));
+  heroGeo.setAttribute('aDelay',  new THREE.BufferAttribute(aDelay, 1));
+  heroGeo.setAttribute('aDur',    new THREE.BufferAttribute(aDur, 1));
+  heroGeo.setAttribute('aFree',   new THREE.BufferAttribute(aFree, 1));
+  heroGeo.setAttribute('aSeaT',   new THREE.BufferAttribute(aSeaT, 1));
+
+  rebuildSeaTargets();
+
+  const hero = new THREE.Points(heroGeo, heroMat);
+  hero.frustumCulled = false;
+  scene.add(hero);
+
+  const posAttr = heroGeo.getAttribute('position');
+
+  /* ---------- 07-1 树顶星：立体 3D 五角星（自定义 ShaderMaterial） ---------- */
+  const STAR_VERT = /* glsl */`
+    varying vec3 vViewPos;
+    varying vec3 vLocal;
+    void main() {
+      vLocal = position;
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      vViewPos = mv.xyz;
+      gl_Position = projectionMatrix * mv;
+    }
+  `;
+  const STAR_FRAG = /* glsl */`
+    uniform float uTime;
+    uniform float uOpacity;
+    uniform float uGain;       // 整体亮度增益（待机时提亮，让星星当焦点）
+    uniform float uOuter;      // 星星外径（世界单位）
+    uniform vec3  uColA;       // 暗部金
+    uniform vec3  uColB;       // 亮部金
+    varying vec3  vViewPos;
+    varying vec3  vLocal;
+
+    void main() {
+      // 用屏幕空间导数求面法线：每个三角面一个朝向，棱面分明
+      vec3 n = normalize(cross(dFdx(vViewPos), dFdy(vViewPos)));
+      vec3 v = normalize(-vViewPos);
+      if (dot(n, v) < 0.0) n = -n;
+
+      vec3 L = normalize(vec3(0.35, 0.62, 0.70));
+      float ndl  = dot(n, L);
+      float fres = pow(1.0 - max(dot(n, v), 0.0), 2.2);
+
+      vec3  h    = normalize(L + v);
+      float spec = pow(max(dot(n, h), 0.0), 36.0);
+
+      // 缓慢流动的高光带，让棱面有金属感而不是一块发光贴片
+      float sweep = 0.5 + 0.5 * sin(uTime * 1.1 + vViewPos.y * 2.6 + vViewPos.x * 1.4);
+
+      vec3 col = mix(uColA, uColB, clamp(ndl * 0.5 + 0.5, 0.0, 1.0));
+      col *= 0.50 + 0.34 * max(ndl, 0.0);        // 明暗过渡很弱：像发光体，只有一点点立体感
+      col += fres * vec3(1.00, 0.86, 0.50) * 0.22;
+      col += spec * vec3(1.00, 0.93, 0.74) * 0.26;
+      col += sweep * vec3(1.00, 0.80, 0.42) * 0.06;
+
+      // 中心暖白核：从星星中心向外过渡到金色（参考图的核心亮、边缘金）
+      float radial = length(vLocal.xy) / uOuter;
+      float core = 1.0 - smoothstep(0.05, 0.80, radial);
+      col = mix(col, vec3(1.00, 0.93, 0.74) * 0.95, core * 0.70);
+
+      gl_FragColor = vec4(col * uGain * uOpacity, uOpacity);
+    }
+  `;
+
+  function buildStarGeometry(outerR, innerR, depth) {
+    const pts = [];
+    for (let k = 0; k < 10; k++) {
+      const a = Math.PI / 2 + k * Math.PI / 5;
+      const r = (k % 2 === 0) ? outerR : innerR;
+      pts.push([Math.cos(a) * r, Math.sin(a) * r]);
+    }
+    const arr = [];
+    for (let k = 0; k < 10; k++) {
+      const p0 = pts[k], p1 = pts[(k + 1) % 10];
+      arr.push(0, 0,  depth, p0[0], p0[1], 0, p1[0], p1[1], 0);   // 正面
+      arr.push(0, 0, -depth, p1[0], p1[1], 0, p0[0], p0[1], 0);   // 背面
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(arr), 3));
+    return g;
+  }
+
+  const starMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime:    { value: 0 },
+      uOpacity: { value: 0 },
+      uGain:    { value: 1.0 },
+      uOuter:   { value: 0.54 },
+      uColA:    { value: new THREE.Color(0xd98a1e) },   // 金色边缘
+      uColB:    { value: new THREE.Color(0xffc94a) }    // 亮部金
+    },
+    vertexShader: STAR_VERT,
+    fragmentShader: STAR_FRAG,
+    transparent: true,
+    depthWrite: true,
+    side: THREE.DoubleSide,
+    extensions: { derivatives: true }
+  });
+
+  const starObj = new THREE.Mesh(buildStarGeometry(0.54, 0.235, 0.20), starMat);
+  starObj.frustumCulled = false;
+  starObj.visible = false;
+  scene.add(starObj);
+
+  const starHalo = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: TEX.halo, color: 0xffcb70, transparent: true,
+    blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0
+  }));
+  starHalo.position.set(0, TREE_TOP_Y + 0.3, 0);
+  starHalo.scale.setScalar(3.4);
+  scene.add(starHalo);
+
+  /* 星星轨迹：掉落弹地 → 沿树形螺旋上升 → 落位树顶 */
+  const STAR_HOME     = new THREE.Vector3(0, TREE_TOP_Y + 0.42, 0);
+  const STAR_GROUND_Y = CONFIG.baseY - 0.12;
+  const STAR_A0       = -Math.PI * 0.5;
+  const STAR_IMPACT_T = 0.55;                                   // 第一次落地时刻
+  const GATHER_T      = CONFIG.starFall + CONFIG.spiralDur + CONFIG.dockDur;
+  const starPos       = new THREE.Vector3().copy(STAR_HOME);
+  let   starOp        = 0;                                       // 星星不透明度
+  let   starScale     = 1;
+  let   starBounced   = false;
+  let   starGainCur   = 1.0;                                     // 星星亮度增益（待机时提亮）
+
+  function starHeightParam(t) {                                  // 0 底 → 1 顶
+    const s = clamp01((t - CONFIG.starFall) / CONFIG.spiralDur);
+    return s * s * (3 - 2 * s);
+  }
+
+  function starAt(t, out) {
+    const TF = CONFIG.starFall, TS = CONFIG.spiralDur, TD = CONFIG.dockDur;
+
+    if (t <= TF) {                                               // 掉落 + 弹地
+      const y0 = view.halfH * 0.70;                          // 与待机时星星的悬停位置对齐，点击后无缝落下
+      const segs = [[0.55, 0], [0.42, 1.5], [0.26, 0.55], [0.12, 0.12]];   // [时长, 弹起高度]
+      let acc = 0;
+      for (let k = 0; k < segs.length; k++) {
+        const dur = segs[k][0], h = segs[k][1];
+        if (t <= acc + dur) {
+          const s = (t - acc) / dur;
+          const y = (k === 0)
+            ? y0 + (STAR_GROUND_Y - y0) * s * s                  // 自由落体
+            : STAR_GROUND_Y + h * 4 * s * (1 - s);               // 抛物线弹跳
+          out.set(0, y, 0);
+          return out;
+        }
+        acc += dur;
+      }
+      out.set(0, STAR_GROUND_Y, 0);
+      return out;
+    }
+
+    const s  = clamp01((t - TF) / TS);
+    const hs = s * s * (3 - 2 * s);
+    const ramp = clamp01(s / 0.14);                              // 起步时半径从 0 展开
+    const rIn = ramp * ramp * (3 - 2 * ramp);
+    const ang = STAR_A0 + s * CONFIG.spiralTurns * Math.PI * 2;
+    const r   = (CONFIG.treeRadius * treeProfile(hs) * 0.95 + 0.22) * rIn;
+    out.set(
+      Math.cos(ang) * r,
+      STAR_GROUND_Y + hs * (CONFIG.treeHeight + 0.37),
+      Math.sin(ang) * r
+    );
+
+    if (t > TF + TS) {                                           // 落位到树顶
+      const d = clamp01((t - TF - TS) / TD);
+      const k = d * d * (3 - 2 * d);
+      out.lerp(STAR_HOME, k);
+      out.y += Math.sin(d * Math.PI) * 0.18;                     // 轻微过冲
+    }
+    return out;
+  }
+
+  /* ---------- 07-2 地面光环（成树后出现） ---------- */
+  const ringSys = createPoints(QUALITY.ring, function (d) {
+    const p = d.position, col = d.color, tmp = new THREE.Color();
+    const cTeal = new THREE.Color(0x3fe6d0);
+    const cBlue = new THREE.Color(0x4aa8ff);
+    const cGold = new THREE.Color(0xffc978);
+
+    for (let i = 0; i < QUALITY.ring; i++) {
+      const t = i / QUALITY.ring;
+      const ang = t * Math.PI * 2 * 3.0 + Math.random() * 0.55;
+      const rr = 3.25 + Math.pow(Math.random(), 0.65) * 3.4;
+      const flat = Math.max(0, 1 - (rr - 3.25) / 3.4);
+
+      p[i * 3]     = Math.cos(ang) * rr;
+      p[i * 3 + 1] = CONFIG.baseY - 0.10 - (rr - 3.25) * 0.03 + (Math.random() - 0.5) * 0.12;
+      p[i * 3 + 2] = Math.sin(ang) * rr;
+
+      if (Math.random() < 0.16) tmp.copy(cGold);
+      else if (Math.random() < 0.5) tmp.copy(cTeal);
+      else tmp.copy(cBlue);
+
+      tmp.multiplyScalar(0.28 + flat * 0.45 + Math.random() * 0.25);
+      col[i * 3] = tmp.r; col[i * 3 + 1] = tmp.g; col[i * 3 + 2] = tmp.b;
+
+      d.size[i] = 1.1 + Math.random() * 1.8;
+      d.phase[i] = Math.random();
+      d.twk[i] = 0.4 + Math.random() * 0.6;
+    }
+  }, makeMaterial(SIMPLE_VERTEX, { uTwinkle: { value: 0.7 }, uBlink: { value: 1.1 } }, 0));
+  scene.add(ringSys.object);
+
+  /* ---------- 07-3 雪地光晕 ---------- */
+  const haloMatBig = new THREE.MeshBasicMaterial({
+    map: TEX.halo, color: 0x2a7dff, transparent: true,
+    blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0
+  });
+  const haloBig = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), haloMatBig);
+  haloBig.rotation.x = -Math.PI / 2;
+  haloBig.position.set(0, CONFIG.baseY - 0.22, 0);
+  haloBig.scale.set(30, 30, 1);
+  scene.add(haloBig);
+
+  const haloMatWarm = new THREE.MeshBasicMaterial({
+    map: TEX.halo, color: 0xffb35c, transparent: true,
+    blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0
+  });
+  const haloWarm = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), haloMatWarm);
+  haloWarm.rotation.x = -Math.PI / 2;
+  haloWarm.position.set(0, CONFIG.baseY - 0.20, 0);
+  haloWarm.scale.set(12, 12, 1);
+  scene.add(haloWarm);
+
+  /* ---------- 07-4 背景星云 ---------- */
+  const nebula = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: TEX.halo, color: 0x1b4fbb, transparent: true,
+    blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0
+  }));
+  nebula.position.set(-2, 3.5, -22);
+  nebula.scale.set(46, 40, 1);
+  scene.add(nebula);
+
+  /* ---------- 07-5 雪花（仅 TREE 阶段） ---------- */
+  const snow = (function () {
+    const count = QUALITY.snow;
+    const RX = 13, RZ = 13, Y_TOP = 15, Y_BOT = -6.5, SPAN = Y_TOP - Y_BOT;
+
+    const initY = new Float32Array(count);
+    const initX = new Float32Array(count);
+    const initZ = new Float32Array(count);
+    const speed = new Float32Array(count);
+    const sway  = new Float32Array(count);
+
+    const sys = createPoints(count, function (d) {
+      const p = d.position, col = d.color, tmp = new THREE.Color();
+      const cCold = new THREE.Color(0xcfe6ff);
+      const cWarm = new THREE.Color(0xfff2d0);
+
+      for (let i = 0; i < count; i++) {
+        initX[i] = (Math.random() - 0.5) * 2 * RX;
+        initZ[i] = (Math.random() - 0.5) * 2 * RZ;
+        initY[i] = Y_BOT + Math.random() * SPAN;
+        speed[i] = 0.55 + Math.random() * 1.35;
+        sway[i]  = 0.25 + Math.random() * 0.85;
+
+        p[i * 3] = initX[i];
+        p[i * 3 + 1] = initY[i];
+        p[i * 3 + 2] = initZ[i];
+
+        tmp.copy(Math.random() < 0.2 ? cWarm : cCold).multiplyScalar(0.5 + Math.random() * 0.5);
+        col[i * 3] = tmp.r; col[i * 3 + 1] = tmp.g; col[i * 3 + 2] = tmp.b;
+
+        d.size[i] = 1.2 + Math.random() * 1.6;
+        d.phase[i] = Math.random();
+        d.twk[i] = 0.35 + Math.random() * 0.45;
+      }
+    }, makeMaterial(SIMPLE_VERTEX, { uTwinkle: { value: 0.6 }, uBlink: { value: 0.9 } }, 0));
+
+    const attr = sys.geometry.getAttribute('position');
+
+    return {
+      object: sys.object,
+      material: sys.material,
+      update: function (time) {
+        const arr = sys.data.position;
+        for (let i = 0; i < count; i++) {
+          let f = (initY[i] - Y_BOT - time * speed[i]) % SPAN;
+          if (f < 0) f += SPAN;
+          arr[i * 3]     = initX[i] + Math.sin(time * 0.55 + i * 1.37) * sway[i];
+          arr[i * 3 + 1] = Y_BOT + f;
+          arr[i * 3 + 2] = initZ[i] + Math.cos(time * 0.45 + i * 0.79) * sway[i] * 0.6;
+        }
+        attr.needsUpdate = true;
+      }
+    };
+  })();
+  scene.add(snow.object);
+
+  /* ---------- 07-6 星尘 ---------- */
+  const dustSys = createPoints(QUALITY.dust, function (d) {
+    const p = d.position, col = d.color, tmp = new THREE.Color();
+    const cWhite = new THREE.Color(0xdfeeff);
+    const cBlue  = new THREE.Color(0x6fb9ff);
+    const cGold  = new THREE.Color(0xffd9a0);
+
+    for (let i = 0; i < QUALITY.dust; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      const rr = 13 + Math.pow(Math.random(), 0.6) * 22;
+
+      p[i * 3]     = Math.sin(phi) * Math.cos(theta) * rr;
+      p[i * 3 + 1] = Math.cos(phi) * rr * 0.7 + 2;
+      p[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * rr - 4;
+
+      const rnd = Math.random();
+      tmp.copy(rnd < 0.62 ? cWhite : (rnd < 0.88 ? cBlue : cGold));
+      tmp.multiplyScalar(0.22 + Math.random() * 0.5);
+      col[i * 3] = tmp.r; col[i * 3 + 1] = tmp.g; col[i * 3 + 2] = tmp.b;
+
+      d.size[i] = 0.9 + Math.random() * 1.8;
+      d.phase[i] = Math.random();
+      d.twk[i] = 0.6 + Math.random() * 0.4;
+    }
+  }, makeMaterial(SIMPLE_VERTEX, { uTwinkle: { value: 1.0 }, uBlink: { value: 1.3 } }, 0.9));
+  scene.add(dustSys.object);
+
+  /* ---------- 07-6b 底部银白粒子带（首屏就有，汇聚前可被鼠标推开） ---------- */
+  const ground = (function () {
+    const count = QUALITY.ground;
+    const homeX = new Float32Array(count);
+    const homeY = new Float32Array(count);
+    const homeZ = new Float32Array(count);
+    const offX  = new Float32Array(count);
+    const offY  = new Float32Array(count);
+    const velX  = new Float32Array(count);
+    const velY  = new Float32Array(count);
+    const sway  = new Float32Array(count);
+    let built = false;
+
+    const sys = createPoints(count, function (d) {
+      const col = d.color, tmp = new THREE.Color();
+      const cSilver = new THREE.Color(0xe6eeff);
+      const cIce    = new THREE.Color(0xbcd8ff);
+      for (let i = 0; i < count; i++) {
+        const rnd = Math.random();
+        tmp.copy(rnd < 0.7 ? cSilver : cIce).multiplyScalar(0.30 + Math.random() * 0.42);
+        col[i * 3] = tmp.r; col[i * 3 + 1] = tmp.g; col[i * 3 + 2] = tmp.b;
+        d.size[i]  = 0.9 + Math.random() * 1.7;
+        d.phase[i] = Math.random();
+        d.twk[i]   = 0.35 + Math.random() * 0.5;
+        sway[i]    = 0.05 + Math.random() * 0.14;
+      }
+    }, makeMaterial(SIMPLE_VERTEX, { uTwinkle: { value: 0.8 }, uBlink: { value: 1.0 } }, 0.85));
+    scene.add(sys.object);
+
+    const attr = sys.geometry.getAttribute('position');
+    const arr  = sys.data.position;
+
+    function build() {
+      for (let i = 0; i < count; i++) {
+        homeX[i] = (Math.random() * 2 - 1) * view.halfW * 1.12;
+        // 越靠下越密：底部一条银白粒子带
+        const t = Math.pow(Math.random(), 0.55);
+        homeY[i] = -view.halfH * 1.02 + t * view.halfH * 0.62;
+        homeZ[i] = (Math.random() * 2 - 1) * 2.2;
+      }
+      built = true;
+    }
+
+    return {
+      object: sys.object,
+      material: sys.material,
+      rebuild: function () { build(); },
+      update: function (dt, time, usePush) {
+        if (!built) build();
+
+        const mx = mouseWorld.x, my = mouseWorld.y;
+        const R = view.mouseR, R2 = R * R;
+        const spring = Math.exp(-2.4 * dt);
+        const damp   = Math.exp(-3.2 * dt);
+
+        for (let i = 0; i < count; i++) {
+          let x = homeX[i] + Math.sin(time * 0.42 + i * 0.91) * sway[i];
+          const y = homeY[i] + Math.cos(time * 0.36 + i * 1.13) * sway[i] * 0.6;
+
+          if (usePush) {
+            const dx = x - mx, dy = y - my;
+            const d2 = dx * dx + dy * dy;
+            if (d2 < R2 && d2 > 0.0001) {
+              const d = Math.sqrt(d2);
+              const f = 1 - d / R;
+              const acc = 15 * f * f;
+              velX[i] += (dx / d) * acc * dt;
+              velY[i] += (dy / d) * acc * dt;
+            }
+          }
+
+          velX[i] *= damp; velY[i] *= damp;
+          offX[i] = (offX[i] + velX[i] * dt) * spring;      // 被推开后慢慢弹回原位
+          offY[i] = (offY[i] + velY[i] * dt) * spring;
+
+          arr[i * 3]     = x + offX[i];
+          arr[i * 3 + 1] = y + offY[i];
+          arr[i * 3 + 2] = homeZ[i];
+        }
+        attr.needsUpdate = true;
+      },
+      clearOffset: function () {
+        offX.fill(0); offY.fill(0); velX.fill(0); velY.fill(0);
+      }
+    };
+  })();
+
+  /* ---------- 07-7 烟花粒子池 ---------- */
+  const burst = (function () {
+    const M = QUALITY.burst;
+    let cursor = 0;
+    let posB, colB, sizeB;
+
+    const velB     = new Float32Array(M * 3);
+    const life     = new Float32Array(M);
+    const maxLife  = new Float32Array(M);
+    const baseCol  = new Float32Array(M * 3);
+    const baseSize = new Float32Array(M);
+
+    const sys = createPoints(M, function (d) {
+      posB = d.position; colB = d.color; sizeB = d.size;
+      for (let i = 0; i < M; i++) {
+        d.phase[i] = Math.random();
+        d.twk[i] = 0.7 + Math.random() * 0.3;
+        sizeB[i] = 0;
+      }
+    }, makeMaterial(SIMPLE_VERTEX, { uTwinkle: { value: 0.5 }, uBlink: { value: 2.6 } }, 1.0));
+
+    const palette = [
+      new THREE.Color(0xffd27a), new THREE.Color(0xff5a72), new THREE.Color(0xffffff),
+      new THREE.Color(0x7ff5ff), new THREE.Color(0xffa94d)
+    ];
+    const tmp = new THREE.Color();
+
+    return {
+      object: sys.object,
+      fire: function (origin, amount) {
+        const n = amount || (IS_MOBILE ? 120 : 220);
+        for (let k = 0; k < n; k++) {
+          const i = cursor % M;
+          cursor++;
+
+          const theta = Math.random() * Math.PI * 2;
+          const phi = Math.acos(2 * Math.random() - 1);
+          const sp = 2.2 + Math.pow(Math.random(), 0.7) * 8.0;
+
+          posB[i * 3]     = origin.x + (Math.random() - 0.5) * 0.1;
+          posB[i * 3 + 1] = origin.y + (Math.random() - 0.5) * 0.1;
+          posB[i * 3 + 2] = origin.z + (Math.random() - 0.5) * 0.1;
+
+          velB[i * 3]     = Math.sin(phi) * Math.cos(theta) * sp;
+          velB[i * 3 + 1] = Math.cos(phi) * sp * 0.95 + 1.2;
+          velB[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * sp;
+
+          tmp.copy(palette[(Math.random() * palette.length) | 0]).multiplyScalar(0.9 + Math.random() * 0.6);
+          baseCol[i * 3] = tmp.r; baseCol[i * 3 + 1] = tmp.g; baseCol[i * 3 + 2] = tmp.b;
+          colB[i * 3] = tmp.r; colB[i * 3 + 1] = tmp.g; colB[i * 3 + 2] = tmp.b;
+
+          baseSize[i] = 2.2 + Math.random() * 3.0;
+          sizeB[i] = baseSize[i];
+
+          maxLife[i] = 1.4 + Math.random() * 1.0;
+          life[i] = maxLife[i];
+        }
+      },
+      update: function (dt) {
+        let dirty = false;
+        for (let i = 0; i < M; i++) {
+          if (life[i] <= 0) continue;
+          dirty = true;
+
+          life[i] -= dt;
+          if (life[i] <= 0) {
+            life[i] = 0;
+            sizeB[i] = 0;
+            colB[i * 3] = 0; colB[i * 3 + 1] = 0; colB[i * 3 + 2] = 0;
+            continue;
+          }
+
+          const t = life[i] / maxLife[i];
+          const damp = Math.max(0, 1 - dt * 1.5);
+
+          velB[i * 3]     *= damp;
+          velB[i * 3 + 1] = velB[i * 3 + 1] * damp - 3.4 * dt;
+          velB[i * 3 + 2] *= damp;
+
+          posB[i * 3]     += velB[i * 3]     * dt;
+          posB[i * 3 + 1] += velB[i * 3 + 1] * dt;
+          posB[i * 3 + 2] += velB[i * 3 + 2] * dt;
+
+          const fade = t * t;
+          colB[i * 3] = baseCol[i * 3] * fade;
+          colB[i * 3 + 1] = baseCol[i * 3 + 1] * fade;
+          colB[i * 3 + 2] = baseCol[i * 3 + 2] * fade;
+          sizeB[i] = baseSize[i] * (0.35 + 0.65 * t);
+        }
+
+        if (dirty) {
+          sys.geometry.getAttribute('position').needsUpdate = true;
+          sys.geometry.getAttribute('aColor').needsUpdate = true;
+          sys.geometry.getAttribute('aSize').needsUpdate = true;
+        }
+      },
+      clear: function () {
+        for (let i = 0; i < M; i++) {
+          life[i] = 0;
+          sizeB[i] = 0;
+          colB[i * 3] = 0; colB[i * 3 + 1] = 0; colB[i * 3 + 2] = 0;
+        }
+        sys.geometry.getAttribute('position').needsUpdate = true;
+        sys.geometry.getAttribute('aColor').needsUpdate = true;
+        sys.geometry.getAttribute('aSize').needsUpdate = true;
+      }
+    };
+  })();
+  scene.add(burst.object);
+
+  /* ---------- 07-8 金色流光（右手二指）：一道金光沿彩灯螺旋从树底绕到树顶 ---------- */
+  const comet = (function () {
+    const PER  = IS_MOBILE ? 70 : 110;         // 每道流光的粒子数
+    const SLOT = 2;                            // 同时最多两道（第二次触发不会切断上一道的尾巴）
+    const M    = PER * SLOT;
+    const TURNS = 4.6, OFF = Math.PI * 0.35;
+    const DRAIN = 0.42;                        // 头部到顶后，尾巴收进树顶的时长
+    const HEAD_N = 8;                          // 前几颗算"彗核"：更大、更白
+
+    const el = new Float32Array(SLOT).fill(-1);  // 每道流光已运行的时间（<0 表示空闲）
+    const hit = [false, false];                // 每道流光是否已经到过树顶
+    let posC, colC, sizeC;
+
+    const uOff = new Float32Array(PER);        // 0 = 头部 … 1 = 尾巴末端
+    const jx = new Float32Array(PER), jy = new Float32Array(PER), jz = new Float32Array(PER);
+    const bSize = new Float32Array(PER);
+
+    const sys = createPoints(M, function (d) {
+      posC = d.position; colC = d.color; sizeC = d.size;
+      for (let i = 0; i < M; i++) {
+        d.position[i * 3] = 0; d.position[i * 3 + 1] = -999; d.position[i * 3 + 2] = 0;
+        d.color[i * 3] = 0; d.color[i * 3 + 1] = 0; d.color[i * 3 + 2] = 0;
+        d.size[i] = 0;
+        d.phase[i] = Math.random();
+        d.twk[i] = 0.25 + Math.random() * 0.3;
+      }
+      for (let k = 0; k < PER; k++) {
+        uOff[k] = k / (PER - 1);
+        const a = Math.random() * Math.PI * 2, r = 0.02 + Math.random() * 0.07;
+        jx[k] = Math.cos(a) * r; jz[k] = Math.sin(a) * r;
+        jy[k] = (Math.random() - 0.5) * 0.10;
+        bSize[k] = (k < HEAD_N ? 15.0 : 6.4) * (0.8 + Math.random() * 0.45);
+      }
+    }, makeMaterial(SIMPLE_VERTEX, { uTwinkle: { value: 0.45 }, uBlink: { value: 3.2 } }, 1.0));
+
+    const geo = sys.geometry;
+    const attrPos = geo.getAttribute('position');
+    const attrCol = geo.getAttribute('aColor');
+    const attrSize = geo.getAttribute('aSize');
+
+    // 彗核外的一圈柔光：让它在满树金色里也一眼能认出来
+    const glows = [];
+    for (let s = 0; s < SLOT; s++) {
+      const g = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: TEX.halo, color: 0xffc860, transparent: true,
+        blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0
+      }));
+      g.visible = false;
+      sys.object.add(g);
+      glows.push(g);
+    }
+
+    // 螺旋路径（与彩灯同一条树形轮廓，但明显外扩，绕在树外面而不是埋进去）
+    function pathAt(s, out) {
+      const t = 0.03 + 0.94 * s;
+      const ang = OFF + s * TURNS * Math.PI * 2;
+      const r = CONFIG.treeRadius * treeProfile(t) * 1.24 + 0.16;
+      out[0] = Math.cos(ang) * r;
+      out[1] = CONFIG.baseY + t * CONFIG.treeHeight + Math.sin(ang * 1.6) * 0.09;
+      out[2] = Math.sin(ang) * r;
+    }
+    const tmpP = [0, 0, 0];
+    let slot = 0;
+
+    return {
+      object: sys.object,
+      get active() { return el[0] >= 0 || el[1] >= 0; },
+      fire: function () {
+        el[slot] = 0;
+        hit[slot] = false;
+        slot = (slot + 1) % SLOT;
+      },
+      update: function (dt) {
+        if (el[0] < 0 && el[1] < 0) {
+          for (let s = 0; s < SLOT; s++) if (glows[s].visible) glows[s].visible = false;
+          return false;
+        }
+        let dirty = false;
+        for (let s = 0; s < SLOT; s++) {
+          if (el[s] < 0) { glows[s].visible = false; continue; }
+          dirty = true;
+          el[s] += dt;
+          const total = CONFIG.cometDur + DRAIN;
+          if (el[s] >= total) { el[s] = -1; glows[s].visible = false; continue; }
+
+          const k = el[s] / CONFIG.cometDur;
+          // 头部：先快后慢，冲到树顶时自然减速；到顶后尾巴继续"流"进树顶
+          const head = (k <= 1)
+            ? 1 - Math.pow(1 - k, 1.35)
+            : 1 + (k - 1) * CONFIG.cometTail * (CONFIG.cometDur / DRAIN);
+
+          if (!hit[s] && k >= 1) {              // 到顶：树顶星亮一下
+            hit[s] = true;
+            pulseBloom(0.55, 0.12);
+            starKick = 1;
+            SFX.ding(true);
+          }
+
+          // 彗核柔光跟着头部走
+          const hs = head < 1 ? head : 1;
+          pathAt(hs, tmpP);
+          glows[s].position.set(tmpP[0], tmpP[1], tmpP[2]);
+          glows[s].visible = head < 1;
+          glows[s].scale.setScalar(1.9 + 0.3 * Math.sin(el[s] * 14));
+          glows[s].material.opacity = head < 1 ? 0.66 : 0;
+
+          for (let i = 0; i < PER; i++) {
+            const ix = (s * PER + i) * 3;
+            const ss = head - uOff[i] * CONFIG.cometTail;
+            if (ss < 0 || ss > 1) {              // 还没出发 / 已经流进树顶
+              sizeC[s * PER + i] = 0;
+              colC[ix] = 0; colC[ix + 1] = 0; colC[ix + 2] = 0;
+              continue;
+            }
+            pathAt(ss, tmpP);
+            const spread = 0.25 + uOff[i] * 0.95;            // 越靠尾巴越散
+            posC[ix]     = tmpP[0] + jx[i] * spread;
+            posC[ix + 1] = tmpP[1] + jy[i] * spread;
+            posC[ix + 2] = tmpP[2] + jz[i] * spread;
+
+            const f = Math.pow(1 - uOff[i], 1.4);            // 头亮尾暗
+            const headF = i < HEAD_N ? 1 : 0;                // 彗核偏白
+            colC[ix]     = f * (1.50 + headF * 0.45);
+            colC[ix + 1] = f * (1.02 + headF * 0.62);
+            colC[ix + 2] = f * (0.40 + headF * 0.80);
+            sizeC[s * PER + i] = bSize[i] * (0.45 + 0.55 * f);
+          }
+        }
+        if (dirty) {
+          attrPos.needsUpdate = true;
+          attrCol.needsUpdate = true;
+          attrSize.needsUpdate = true;
+        }
+        return dirty;
+      },
+      clear: function () {
+        el[0] = -1; el[1] = -1;
+        for (let s = 0; s < SLOT; s++) glows[s].visible = false;
+        for (let i = 0; i < M; i++) sizeC[i] = 0;
+        for (let i = 0; i < M * 3; i++) { colC[i] = 0; posC[i] = 0; }
+        for (let i = 0; i < M; i++) posC[i * 3 + 1] = -999;
+        attrPos.needsUpdate = true;
+        attrCol.needsUpdate = true;
+        attrSize.needsUpdate = true;
+      }
+    };
+  })();
+  scene.add(comet.object);
+  let starKick = 0;                 // 树顶星被流光"叮"一下的弹性脉冲（0 → 1 → 0）
+
+  /* ---------- 07-9 烟花火箭：从目标正下方的地面垂直升起，到顶后炸开 ----------
+     弹头是一个"喷口"：一路往上飞，一路把火花留在身后。
+     每颗火花有自己的初速度、年龄和寿命，会减速、下坠、闪烁、由白热冷却成琥珀色，
+     所以尾巴是"烧出来的"，不是一根跟着弹头平移的棍子。 */
+  const rocket = (function () {
+    const PER   = IS_MOBILE ? 76 : 120;         // 每枚火箭的火花池（环形复用）
+    const SLOT  = 3;                            // 同时最多三枚（连点不会互相打断）
+    const M     = PER * SLOT;
+    const EMIT  = IS_MOBILE ? 150 : 210;        // 满速时每秒喷出的火花数
+    const AIM_T = 0.35;                         // 准星光点从出现到淡出的时长
+
+    const el    = new Float32Array(SLOT).fill(-1);   // 每枚已运行的时间（<0 空闲）
+    const dur   = new Float32Array(SLOT);
+    const from  = new Float32Array(SLOT * 3);
+    const to    = new Float32Array(SLOT * 3);
+    const swirl = new Float32Array(SLOT);
+    const aimT  = new Float32Array(SLOT);
+    const acc   = new Float32Array(SLOT);            // 喷发累加器
+    const ring  = new Int32Array(SLOT);              // 环形写指针
+
+    // 每颗火花各自演化：出生位置、初速度、年龄、寿命、出生亮度
+    const age  = new Float32Array(M).fill(1e9);
+    const life = new Float32Array(M).fill(1);
+    const vel  = new Float32Array(M * 3);
+    const seed = new Float32Array(M);
+    const born = new Float32Array(M);
+    let posR, colR, sizeR;
+    let cursor = 0;
+    let sparksLive = false;
+
+    const sys = createPoints(M, function (d) {
+      posR = d.position; colR = d.color; sizeR = d.size;
+      for (let i = 0; i < M; i++) {
+        d.position[i * 3] = 0; d.position[i * 3 + 1] = -999; d.position[i * 3 + 2] = 0;
+        d.color[i * 3] = 0; d.color[i * 3 + 1] = 0; d.color[i * 3 + 2] = 0;
+        d.size[i] = 0;
+        d.phase[i] = Math.random();
+        d.twk[i] = 0.25 + Math.random() * 0.3;
+        seed[i] = Math.random();
+      }
+    }, makeMaterial(SIMPLE_VERTEX, { uTwinkle: { value: 0.45 }, uBlink: { value: 3.2 } }, 1.0));
+
+    const geo = sys.geometry;
+    const attrPos  = geo.getAttribute('position');
+    const attrCol  = geo.getAttribute('aColor');
+    const attrSize = geo.getAttribute('aSize');
+
+    // 弹头柔光 + 白热芯 + 目标点的准星光点
+    const glows = [], cores = [], aims = [];
+    for (let s = 0; s < SLOT; s++) {
+      const g = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: TEX.halo, color: 0xffe2a8, transparent: true,
+        blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0
+      }));
+      g.visible = false;
+      sys.object.add(g);
+      glows.push(g);
+
+      const c = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: TEX.halo, color: 0xfff6e2, transparent: true,
+        blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0
+      }));
+      c.visible = false;
+      sys.object.add(c);
+      cores.push(c);
+
+      const a = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: TEX.halo, color: 0xffd890, transparent: true,
+        blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0
+      }));
+      a.visible = false;
+      sys.object.add(a);
+      aims.push(a);
+    }
+
+    // 上升曲线：起飞猛，到顶时还留一点速度 —— 不是"滑到位停住再炸"
+    function rise(t) { return 0.55 * (1 - (1 - t) * (1 - t)) + 0.45 * t; }
+    function riseSpeed(t) { return 1.1 * (1 - t) + 0.45; }      // 归一化速度，用来按速度调喷发密度
+
+    // 路径：目标正下方的竖直线，叠一个两端收拢的小摆动（起飞点和爆点都精确落位）
+    function pathAt(s, slot, out) {
+      const ix = slot * 3;
+      const amp = 0.13 * Math.sin(Math.PI * s);
+      const ang = swirl[slot] + s * 1.8 * Math.PI * 2;
+      out[0] = from[ix]     + (to[ix]     - from[ix])     * s + Math.cos(ang) * amp;
+      out[1] = from[ix + 1] + (to[ix + 1] - from[ix + 1]) * s;
+      out[2] = from[ix + 2] + (to[ix + 2] - from[ix + 2]) * s + Math.sin(ang) * amp * 0.8;
+    }
+    const tmpP = [0, 0, 0];
+    const hitV = new THREE.Vector3();
+
+    function emit(slot, x, y, z, vx, vy, vz, lf, br) {
+      const j = slot * PER + ring[slot];
+      ring[slot] = (ring[slot] + 1) % PER;
+      const ix = j * 3;
+      posR[ix] = x; posR[ix + 1] = y; posR[ix + 2] = z;
+      vel[ix] = vx; vel[ix + 1] = vy; vel[ix + 2] = vz;
+      age[j] = 0; life[j] = lf; born[j] = br;
+    }
+
+    function killSlot(slot) {
+      for (let i = 0; i < PER; i++) {
+        const j = slot * PER + i;
+        age[j] = 1e9; life[j] = 1; sizeR[j] = 0;
+        colR[j * 3] = 0; colR[j * 3 + 1] = 0; colR[j * 3 + 2] = 0;
+      }
+    }
+
+    return {
+      object: sys.object,
+      get active() { return el[0] >= 0 || el[1] >= 0 || el[2] >= 0; },
+      launch: function (target) {
+        const s = cursor;
+        cursor = (cursor + 1) % SLOT;
+        const ix = s * 3;
+        const ty = Math.max(target.y, CONFIG.baseY + 1.2);   // 点得太低时略微上抬，保证看得见上升
+        to[ix] = target.x; to[ix + 1] = ty; to[ix + 2] = target.z;
+        from[ix] = target.x; from[ix + 1] = CONFIG.baseY - 0.2; from[ix + 2] = target.z;
+        dur[s]   = 0.50 + (ty - from[ix + 1]) * 0.05;
+        swirl[s] = Math.random() * Math.PI * 2;
+        el[s] = 0; acc[s] = 0; ring[s] = 0;
+        killSlot(s);
+
+        // 地面起飞的一小团火花：给"从地面发射"一个起势
+        const n = IS_MOBILE ? 10 : 16;
+        for (let i = 0; i < n; i++) {
+          const a = Math.random() * Math.PI * 2, r = 0.3 + Math.random() * 1.1;
+          emit(s, from[ix] + Math.cos(a) * 0.08, from[ix + 1] + 0.1, from[ix + 2] + Math.sin(a) * 0.08,
+               Math.cos(a) * r, 0.5 + Math.random() * 1.8, Math.sin(a) * r,
+               0.32 + Math.random() * 0.42, 0.5 + Math.random() * 0.4);
+        }
+
+        aims[s].position.set(target.x, ty, target.z);
+        aims[s].visible = true;
+        aimT[s] = AIM_T;
+        return dur[s];                                   // 上升时长，给音效用
+      },
+      update: function (dt) {
+        // 准星光点：点击瞬间就亮，火箭到达前淡出
+        for (let s = 0; s < SLOT; s++) {
+          if (aimT[s] <= 0) { if (aims[s].visible) aims[s].visible = false; continue; }
+          aimT[s] -= dt;
+          if (aimT[s] <= 0) { aimT[s] = 0; aims[s].visible = false; continue; }
+          const k = aimT[s] / AIM_T;
+          aims[s].material.opacity = k * 0.92;                 // 线性淡出：一出现就是最亮的一刻
+          aims[s].scale.setScalar(0.34 + (1 - k) * 0.36);
+        }
+
+        let dirty = false;
+        for (let s = 0; s < SLOT; s++) {
+          if (el[s] < 0) {
+            if (glows[s].visible) glows[s].visible = false;
+            if (cores[s].visible) cores[s].visible = false;
+            continue;
+          }
+          dirty = true;
+          el[s] += dt;
+
+          if (el[s] >= dur[s]) {                       // 到顶：炸开；火箭本体消失，火花自己烧完
+            el[s] = -1;
+            glows[s].visible = false;
+            cores[s].visible = false;
+            fireworkAt(hitV.set(to[s * 3], to[s * 3 + 1], to[s * 3 + 2]));
+            continue;
+          }
+
+          const t = el[s] / dur[s];
+          pathAt(rise(t), s, tmpP);
+          const hx = tmpP[0], hy = tmpP[1], hz = tmpP[2];
+
+          // 弹头：一团会抖的火，不是固定大小的球（几个不成倍数的频率，看起来不循环）
+          glows[s].position.set(hx, hy, hz);
+          glows[s].visible = true;
+          glows[s].scale.setScalar(0.66 + 0.13 * Math.sin(el[s] * 23) + 0.08 * Math.sin(el[s] * 37.7 + 1.1));
+          glows[s].material.opacity = 0.56 + 0.14 * Math.sin(el[s] * 29 + 0.6);
+          cores[s].position.set(hx, hy, hz);
+          cores[s].visible = true;
+          cores[s].scale.setScalar(0.26 + 0.06 * Math.sin(el[s] * 41 + 2.3));
+          cores[s].material.opacity = 0.92;
+
+          // 沿路把火花留在身后：飞得越快喷得越密
+          acc[s] += EMIT * (0.34 + 0.66 * Math.min(1, riseSpeed(t) / 1.55)) * dt;
+          while (acc[s] >= 1) {
+            acc[s] -= 1;
+            const a = Math.random() * Math.PI * 2;
+            const r = 0.08 + Math.random() * 0.34;
+            emit(s, hx + Math.cos(a) * 0.03, hy - 0.02, hz + Math.sin(a) * 0.03,
+                 Math.cos(a) * r, -(0.2 + Math.random() * 1.1), Math.sin(a) * r,
+                 0.30 + Math.random() * 0.45, 0.6 + Math.random() * 0.55);
+          }
+        }
+
+        // 火花各自演化：减速、下坠、闪烁、由白热冷却成琥珀
+        let live = false;
+        for (let j = 0; j < M; j++) {
+          if (age[j] >= life[j]) continue;
+          age[j] += dt;
+          const ix = j * 3;
+          if (age[j] >= life[j]) {
+            sizeR[j] = 0; colR[ix] = 0; colR[ix + 1] = 0; colR[ix + 2] = 0;
+            continue;
+          }
+          live = true;
+          const k = age[j] / life[j];
+          const drag = Math.exp(-2.0 * dt);
+          vel[ix]     *= drag;
+          vel[ix + 1]  = vel[ix + 1] * drag - 2.6 * dt;          // 一点点重力：烧完的火星往下掉
+          vel[ix + 2] *= drag;
+          posR[ix]     += vel[ix]     * dt;
+          posR[ix + 1] += vel[ix + 1] * dt;
+          posR[ix + 2] += vel[ix + 2] * dt;
+
+          const f  = Math.pow(1 - k, 1.5) * born[j];                       // 头亮尾暗
+          const fl = 0.68 + 0.32 * Math.sin(age[j] * 31 + seed[j] * 43);   // 每颗自己闪
+          colR[ix]     = f * 1.55 * fl;
+          colR[ix + 1] = f * (1.18 - k * 0.55) * fl;                      // 白热 → 暖金 → 琥珀
+          colR[ix + 2] = f * (0.66 - k * 0.50) * fl;
+          sizeR[j] = (4.5 + 6.5 * born[j]) * (1 - k * 0.72);
+        }
+
+        if (dirty || live || sparksLive) {
+          attrPos.needsUpdate  = true;
+          attrCol.needsUpdate  = true;
+          attrSize.needsUpdate = true;
+        }
+        sparksLive = live;
+        return dirty || live;
+      },
+      clear: function () {
+        for (let s = 0; s < SLOT; s++) {
+          el[s] = -1; aimT[s] = 0; acc[s] = 0;
+          glows[s].visible = false; cores[s].visible = false; aims[s].visible = false;
+          killSlot(s);
+        }
+        for (let i = 0; i < M; i++) posR[i * 3 + 1] = -999;
+        attrPos.needsUpdate  = true;
+        attrCol.needsUpdate  = true;
+        attrSize.needsUpdate = true;
+        sparksLive = false;
+      }
+    };
+  })();
+  scene.add(rocket.object);
+
+  /* 爆点闪光 */
+  const burstFlash = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: TEX.halo, color: 0xffe0a8, transparent: true,
+    blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0
+  }));
+  burstFlash.scale.setScalar(0.1);
+  burstFlash.visible = false;
+  scene.add(burstFlash);
+  let burstFlashT = 0;
+
+  /* ==========================================================================
+     08 状态机与交互
+     ========================================================================== */
+  let phase = PHASE.STANDBY;
+  let phaseElapsed = 0;
+  let gatherElapsed = 0;
+  let resetElapsed = 0;
+  let seaMix = 1;              // 开场即星海
+  let bloomFlash = 0;
+  let bloomTarget = 0;         // 辉光脉冲目标值（渐起）
+  let bloomAttack = 0.35;      // 渐起耗时（秒）
+  let bloomCur = QUALITY.bloom.strength * 0.72;
+  let groundOp = 0.85;         // 底部银白粒子带透明度（平滑过渡）
+  let snowForce = false;       // 飘雪开关：默认关闭；右手捏合切换 开 / 关
+  let snowOp = 0;              // 雪的实际透明度（平滑过渡）
+  let burstElapsed = 0;        // BURST 阶段已运行时间
+  let regroupElapsed = 0;      // REGROUP 阶段已运行时间
+  let burstMix = 0;            // uBurst 的平滑值（0 成树 → 1 炸开悬浮）
+  const burstPos = new Float32Array(N * 3);    // 炸开后每颗粒子的"悬浮位"
+  const rgDelay  = new Float32Array(N);        // 握拳收回：每颗粒子的出发延迟
+  const rgDur    = new Float32Array(N);        // 握拳收回：每颗粒子的飞行时长
+  const REGROUP_T = CONFIG.regroupDur;
+  // 重播起点的"外观状态"（从炸开悬浮重播时它们是灭的，需要平滑带回来）
+  let resetLightFrom = 1, resetMixFrom = 1, resetStarFrom = 1;
+  let resetRingFrom = 0.85, resetHaloFrom = 0.22, resetWarmFrom = 0.18, resetNebFrom = 0.34;
+
+  function pulseBloom(v, attackSec) {
+    bloomTarget = Math.max(bloomTarget, v);
+    bloomAttack = attackSec || 0.35;
+  }
+  let treeRot = 0;
+  let treeRotFrom = 0;
+  let treeRotTo = 0;
+
+  const raycaster = new THREE.Raycaster();
+  const camDir = new THREE.Vector3();
+  const plane = new THREE.Plane();
+  const tmpVec3 = new THREE.Vector3();
+  const hitVec3 = new THREE.Vector3();
+  const mouseWorld = new THREE.Vector3(9999, 9999, 0);
+  let mouseWorldReady = false;
+
+  // 烟花用的目标面：取在树前面（z = 3.2），这样火箭整段上升都在树外面，看得见
+  function pointerToWorldFront(ndcX, ndcY) {
+    camera.getWorldDirection(camDir);
+    plane.setFromNormalAndCoplanarPoint(camDir, tmpVec3.set(0, 0.2, 3.2));
+    pointerNDC.set(ndcX, ndcY);
+    raycaster.setFromCamera(pointerNDC, camera);
+    if (!raycaster.ray.intersectPlane(plane, hitVec3)) hitVec3.set(0, 0.2, 3.2);
+    return hitVec3;
+  }
+
+  function pointerToWorld(ndcX, ndcY) {
+    camera.getWorldDirection(camDir);
+    plane.setFromNormalAndCoplanarPoint(camDir, tmpVec3.set(0, 0.2, 0));
+    pointerNDC.set(ndcX, ndcY);
+    raycaster.setFromCamera(pointerNDC, camera);
+    if (!raycaster.ray.intersectPlane(plane, hitVec3)) hitVec3.set(0, 0.2, 0);
+    return hitVec3;
+  }
+
+  /* ---------- 08-1 HUD ---------- */
+  const HINT_TEXT = {};
+  HINT_TEXT[PHASE.STANDBY] = '点击点亮';
+  HINT_TEXT[PHASE.GATHER]  = '正在汇聚成树 …';
+  HINT_TEXT[PHASE.TREE]    = '点击绽放烟花';
+  HINT_TEXT[PHASE.BURST]   = '点击收回成树';
+  HINT_TEXT[PHASE.REGROUP] = '';
+  HINT_TEXT[PHASE.RESET]   = '';
+
+  function setHint(p) {
+    let txt = HINT_TEXT[p] || '';
+    // 音乐：阶段切换只改目标音量（待机不响 / 汇聚淡入 / 成树满 / 炸开压低 / 重播淡出）
+    MUSIC.phase(p);
+    // 手势开启后，在待机 / 成树 / 炸开三个阶段补一句手势提示
+    if (GEST_ON()) {
+      if (p === PHASE.STANDBY)      txt = '点击点亮 · 或比个「1」';
+      else if (p === PHASE.TREE)    txt = '点击绽放烟花 · 右手张开可炸开';
+      else if (p === PHASE.BURST)   txt = '点击收回成树 · 或握拳';
+    }
+    hintTxt.textContent = txt;
+    hintEl.classList.toggle('pulse', p === PHASE.STANDBY || p === PHASE.BURST);
+    hintEl.classList.toggle('show', txt.length > 0);
+    if (replayRow) {
+      replayRow.classList.toggle('hidden', p === PHASE.STANDBY || p === PHASE.RESET ||
+                                          p === PHASE.GATHER || p === PHASE.REGROUP);
+    }
+    // 飘雪开关：星海 / 汇聚 / 重播回星海时都藏起来，成树之后才给
+    if (snowRow) {
+      const snowOK = (p === PHASE.TREE || p === PHASE.BURST || p === PHASE.REGROUP);
+      snowRow.classList.toggle('hidden', !snowOK);
+    }
+    // 手势图例：只在手势开启且处于可操作阶段时显示，当前阶段用不上的手势压暗
+    if (legendEl) {
+      const usable = GEST_ON() &&
+        (p === PHASE.STANDBY || p === PHASE.TREE || p === PHASE.BURST);
+      legendEl.classList.toggle('show', usable);
+      if (usable) {
+        const rows = legendEl.querySelectorAll('.row');
+        for (let i = 0; i < rows.length; i++) {
+          const tag = rows[i].getAttribute('data-ph') || '';
+          const ok = tag === 'ANY' || tag.split(',').indexOf(p) >= 0;
+          rows[i].classList.toggle('dim', !ok);
+        }
+      }
+    }
+  }
+
+  // 手势是否已开启（GEST 定义在 11 段，这里只做安全读取）
+  function GEST_ON() {
+    return typeof GEST !== 'undefined' && GEST.on === true;
+  }
+
+  /* ---------- 08-2 阶段切换 ---------- */
+  // 开场待机：星海已经在那儿了，只等一次点击
+  function enterStandby() {
+    phase = PHASE.STANDBY;
+    phaseElapsed = 0;
+    gatherElapsed = 0;
+    starBounced = false;
+    trig.fill(0);
+    ground.clearOffset();
+    heroUniforms.uGather.value = 0;
+    heroUniforms.uLight.value = 0;
+    heroUniforms.uTreeMix.value = 0;
+    heroUniforms.uBurst.value = 0;
+    burstMix = 0;
+    comet.clear();
+    rocket.clear();
+    SFX.standby(true);
+    setHint(phase);
+  }
+
+  /* 按星星的螺旋轨迹，给每颗粒子算"被扫到"的时刻：星星经过它附近时才开始汇聚 */
+  const SP_SAMPLES = 160;
+  const spPos  = new Float32Array(SP_SAMPLES * 3);
+  const spTime = new Float32Array(SP_SAMPLES);
+  function assignTriggers() {
+    const v = new THREE.Vector3();
+    for (let k = 0; k < SP_SAMPLES; k++) {
+      const t = CONFIG.starFall + (k / (SP_SAMPLES - 1)) * CONFIG.spiralDur;
+      starAt(t, v);
+      spPos[k * 3] = v.x; spPos[k * 3 + 1] = v.y; spPos[k * 3 + 2] = v.z;
+      spTime[k] = t;
+    }
+
+    const end = GATHER_T - 0.06;
+    for (let i = 0; i < N; i++) {
+      const ix = i * 3;
+      const tx = treeT[ix], ty = treeT[ix + 1], tz = treeT[ix + 2];
+
+      // 先粗扫（步长 4），再在附近精扫，避免 24500 × 160 次全量比较
+      let best = 0, bestD = Infinity;
+      for (let k = 0; k < SP_SAMPLES; k += 4) {
+        const dx = spPos[k * 3] - tx, dy = spPos[k * 3 + 1] - ty, dz = spPos[k * 3 + 2] - tz;
+        const d = dx * dx + dy * dy + dz * dz;
+        if (d < bestD) { bestD = d; best = k; }
+      }
+      const lo = Math.max(0, best - 4), hi = Math.min(SP_SAMPLES - 1, best + 4);
+      for (let k = lo; k <= hi; k++) {
+        const dx = spPos[k * 3] - tx, dy = spPos[k * 3 + 1] - ty, dz = spPos[k * 3 + 2] - tz;
+        const d = dx * dx + dy * dy + dz * dz;
+        if (d < bestD) { bestD = d; best = k; }
+      }
+
+      let d0  = spTime[best] + Math.random() * 0.22;
+      let dur = 0.95 + Math.random() * 0.55;
+      if (d0 > end - 0.45) d0 = end - 0.45;
+      if (d0 + dur > end) dur = end - d0;
+
+      aDelay[i] = d0;
+      aDur[i]   = dur;
+    }
+    heroGeo.getAttribute('aDelay').needsUpdate = true;
+    heroGeo.getAttribute('aDur').needsUpdate = true;
+  }
+
+  function enterGather() {
+    phase = PHASE.GATHER;
+    phaseElapsed = 0;
+    gatherElapsed = 0;
+    starBounced = false;
+    trig.fill(0);
+    ground.clearOffset();
+    heroUniforms.uGather.value = 0;
+    assignTriggers();
+    SFX.standby(false);
+    SFX.gather();
+    setHint(phase);
+  }
+
+  function enterTree() {
+    const fromGather = phase === PHASE.GATHER;      // 汇聚过来是重音，从收回过来是轻音
+    phase = PHASE.TREE;
+    phaseElapsed = 0;
+    hero.scale.setScalar(1);
+    heroUniforms.uGather.value = GATHER_T + 10;    // 保证所有粒子 e = 1
+    heroUniforms.uLight.value = 1;
+    heroUniforms.uTreeMix.value = 1;
+    treeRot = hero.rotation.y;
+    nebula.material.opacity = 0.34;                     // 背景星云只给成树后的画面用
+    starPos.copy(STAR_HOME);
+    starOp = 1;
+    starScale = 1;
+    pulseBloom(0.9, 0.35);                            // 星星点亮：辉光渐起，不再一帧跳亮
+    SFX.treeDone(fromGather);
+    setHint(phase);
+  }
+
+  function startReset() {
+    if (phase !== PHASE.TREE && phase !== PHASE.BURST) return;
+    phase = PHASE.RESET;
+    resetElapsed = 0;
+    // 重播回星海：飘雪一并关掉，回到初始状态（按钮在星海阶段本来也不显示）
+    if (snowForce) { snowForce = false; syncSnowBtn(); }
+    hero.scale.setScalar(1);
+    treeRotFrom = hero.rotation.y;
+    treeRotTo = Math.round(treeRotFrom / (Math.PI * 2)) * Math.PI * 2;   // 就近归位，避免倒转一圈
+    burst.clear();
+    comet.clear();
+    rocket.clear();
+    burstFlashT = 0;
+    burstFlash.visible = false;
+    // 记下每颗粒子当前的位置：重播从"它现在在哪"出发，退回星海
+    // （从成树状态出发时就是树位，从炸开悬浮出发时就是悬浮位，两种都连续）
+    for (let i = 0; i < N * 3; i++) {
+      gStart[i] = pos[i];
+      vel[i] = 0;
+    }
+    // 从"炸开悬浮"重播时，灯带 / 树顶星 / 光环此刻是灭的：
+    // 记下起点，updateReset 头 0.5 秒把它们平滑带回到正常曲线，避免一帧跳亮
+    resetLightFrom = heroUniforms.uLight.value;
+    resetMixFrom   = heroUniforms.uTreeMix.value;
+    resetStarFrom  = starOp;
+    resetRingFrom  = ringSys.material.uniforms.uOpacity.value;
+    resetHaloFrom  = haloMatBig.opacity;
+    resetWarmFrom  = haloMatWarm.opacity;
+    resetNebFrom   = nebula.material.opacity;
+    SFX.standby(false);
+    SFX.reset();
+    setHint(phase);
+  }
+
+  /* 树体炸开：粒子沿"树轴 → 粒子"的径向向外冲出，停在半空成一团缓缓漂浮的银白星尘 */
+  function enterBurst() {
+    if (phase !== PHASE.TREE) return;
+    phase = PHASE.BURST;
+    phaseElapsed = 0;
+    burstElapsed = 0;
+    hero.scale.setScalar(1);
+    burst.clear();
+    comet.clear();
+    rocket.clear();
+    burstFlashT = 0;
+    burstFlash.visible = false;
+
+    for (let i = 0; i < N; i++) {
+      const ix = i * 3;
+      let dx = treeT[ix], dz = treeT[ix + 2];
+      const len = Math.sqrt(dx * dx + dz * dz) || 1e-6;
+      dx /= len; dz /= len;
+      const reach = 1.9 + Math.random() * 3.5;                 // 冲出距离随机：有的贴得近，有的飞得远
+      burstPos[ix]     = treeT[ix]     + dx * reach + (Math.random() - 0.5) * 1.1;
+      burstPos[ix + 1] = treeT[ix + 1] + (Math.random() - 0.28) * 3.0;
+      burstPos[ix + 2] = treeT[ix + 2] + dz * reach + (Math.random() - 0.5) * 1.1;
+      // 起点 = 当前位置（树位），冲出阶段按缓出插值过去
+      gStart[ix] = pos[ix]; gStart[ix + 1] = pos[ix + 1]; gStart[ix + 2] = pos[ix + 2];
+      vel[ix] = 0; vel[ix + 1] = 0; vel[ix + 2] = 0;
+    }
+    pulseBloom(1.15, 0.10);
+    SFX.burstOut();
+    setHint(phase);
+  }
+
+  /* 握拳：星尘从悬浮位螺旋收回成树（按高度自下而上依次归位，灯带跟着重新点亮） */
+  function enterRegroup() {
+    if (phase !== PHASE.BURST) return;
+    phase = PHASE.REGROUP;
+    phaseElapsed = 0;
+    regroupElapsed = 0;
+    comet.clear();
+    rocket.clear();
+    for (let i = 0; i < N; i++) {
+      const ix = i * 3;
+      gStart[ix] = pos[ix]; gStart[ix + 1] = pos[ix + 1]; gStart[ix + 2] = pos[ix + 2];
+      const h = clamp01((treeT[ix + 1] - CONFIG.baseY) / CONFIG.treeHeight);
+      rgDelay[i] = h * 0.48 + Math.random() * 0.18;      // 越靠下越早出发
+      rgDur[i]   = 0.55 + Math.random() * 0.22;
+    }
+    pulseBloom(0.45, 0.30);
+    SFX.regroup();
+    setHint(phase);
+  }
+
+  function finishReset() {
+    phase = PHASE.STANDBY;
+    hero.rotation.y = 0;
+    treeRot = 0;
+    ground.clearOffset();
+    for (let i = 0; i < N * 3; i++) vel[i] = 0;
+    // 粒子回到星海
+    for (let i = 0; i < N; i++) {
+      const ix = i * 3;
+      pos[ix]     = seaT[ix];
+      pos[ix + 1] = seaT[ix + 1];
+      pos[ix + 2] = seaT[ix + 2];
+    }
+    posAttr.needsUpdate = true;
+    heroUniforms.uGather.value = 0;
+    heroUniforms.uLight.value = 0;
+    heroUniforms.uTreeMix.value = 0;
+    heroUniforms.uBurst.value = 0;
+    burstMix = 0;
+    hero.rotation.y = 0;
+    starPos.set(0, view.halfH * 0.70, 0);
+    starOp = 0;
+    starHalo.material.opacity = 0;
+    ringSys.material.uniforms.uOpacity.value = 0;
+    haloMatBig.opacity = 0;
+    haloMatWarm.opacity = 0;
+    nebula.material.opacity = 0;
+    comet.clear();
+    rocket.clear();
+    SFX.standby(true);
+    setHint(phase);
+  }
+
+  /* ---------- 08-3 统一动作：鼠标与手势共用同一套入口 ---------- */
+  // 在 w 处炸开（火箭到顶时调用）
+  function fireworkAt(w) {
+    burst.fire(w);
+    pulseBloom(1, 0.12);
+    burstFlash.position.copy(w);
+    burstFlash.visible = true;
+    burstFlashT = 1;
+    SFX.boom();
+  }
+  // 朝 w 发射一枚火箭：先从地面升起，到顶后炸开
+  function launchFirework(w) {
+    SFX.rocket(rocket.launch(w));
+  }
+
+  // 汇聚成树（等价于点击点亮）
+  function actionSummon() {
+    if (phase !== PHASE.STANDBY) return false;
+    enterGather();
+    return true;
+  }
+
+  // 树体炸开成悬浮星尘（不再退回星海；握拳 / 点击可收回成树）
+  function actionBurstToSea() {
+    if (phase !== PHASE.TREE) return false;
+    enterBurst();
+    return true;
+  }
+
+  // 握拳：把悬浮的星尘收回成树
+  function actionRegroup() {
+    if (phase !== PHASE.BURST) return false;
+    enterRegroup();
+    return true;
+  }
+
+  // 树体周围放一束彩色烟花（右手竖拇指）：随机选个目标点，火箭从地面升上去炸开
+  function actionFirework() {
+    if (phase !== PHASE.TREE) return false;
+    launchFirework(new THREE.Vector3(
+      (Math.random() - 0.5) * 5.0,
+      CONFIG.baseY + CONFIG.treeHeight * (0.55 + Math.random() * 0.45),
+      3.2
+    ));
+    return true;
+  }
+
+  // 金色流光：一道金光沿彩灯螺旋从树底绕到树顶（右手二指）
+  function actionComet() {
+    if (phase !== PHASE.TREE) return false;
+    comet.fire();
+    pulseBloom(0.35, 0.18);
+    SFX.comet(CONFIG.cometDur);
+    return true;
+  }
+
+  // 飘雪开关：默认关；成树之后才可用（星海 / 汇聚阶段整行是收起的，手势也不响应）
+  // 状态只由右侧的胶囊开关表达，标签和图标不动，所以行宽永远不变
+  function syncSnowBtn() {
+    if (!snowBtn) return;
+    snowBtn.classList.toggle('on', snowForce);
+    snowBtn.setAttribute('aria-pressed', snowForce ? 'true' : 'false');
+  }
+  function snowAllowed() {
+    return phase === PHASE.TREE || phase === PHASE.BURST || phase === PHASE.REGROUP;
+  }
+  function actionSnowToggle() {
+    if (!snowAllowed()) return false;
+    snowForce = !snowForce;
+    syncSnowBtn();
+    SFX.snow(snowForce);
+    return true;
+  }
+  if (snowBtn) {
+    snowBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      actionSnowToggle();
+    });
+  }
+
+  /* ---------- 08-4 输入（鼠标 / 触摸） ---------- */
+  window.addEventListener('pointermove', function (e) {
+    if (camDragging) return;             // 拖小窗时别让树跟着抖
+    pointerTarget.x = (e.clientX / window.innerWidth) * 2 - 1;
+    pointerTarget.y = -(e.clientY / window.innerHeight) * 2 + 1;
+    pointerActive = true;
+  }, { passive: true });
+
+  function handlePointerDown(e) {
+    pointerTarget.x = (e.clientX / window.innerWidth) * 2 - 1;
+    pointerTarget.y = -(e.clientY / window.innerHeight) * 2 + 1;
+    pointerActive = true;
+
+    if (phase === PHASE.STANDBY) {
+      actionSummon();                       // 点亮：星星从上方落下，把星海卷成树
+    } else if (phase === PHASE.TREE) {
+      launchFirework(pointerToWorldFront(pointerTarget.x, pointerTarget.y));
+    } else if (phase === PHASE.BURST) {
+      actionRegroup();                      // 炸开悬浮时点一下 = 握拳，把星尘收回成树
+    }
+    // GATHER / REGROUP / RESET：点击无效（阶段互斥）
+  }
+
+  renderer.domElement.addEventListener('pointerdown', handlePointerDown, { passive: true });
+  replayEl.addEventListener('click', function () { startReset(); });
+
+  // 浏览器策略：第一次用户手势才能解锁音频。用捕获阶段监听，任何点击 / 按键都算
+  const unlockSfx = function () { SFX.unlock(); MUSIC.unlock(); };
+  window.addEventListener('pointerdown', unlockSfx, true);
+  window.addEventListener('keydown', unlockSfx, true);
+
+  // 页面切到后台时挂起音频，回来再恢复
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { SFX.suspend(); MUSIC.suspend(); }
+    else { SFX.resume(); MUSIC.resume(); }
+  });
+
+  // 音效开关（控制列第一行）。跟音乐各管各的：关掉音效，音乐照放
+  const sndBtn = document.getElementById('sndBtn');
+  if (sndBtn) {
+    sndBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      SFX.unlock();
+      const v = !SFX.on;
+      SFX.setOn(v);
+      sndBtn.classList.toggle('on', v);
+      sndBtn.setAttribute('aria-pressed', v ? 'true' : 'false');
+      if (v) SFX.tick(false);
+    });
+  }
+
+  // 音乐开关（控制列第二行）。跟音效各管各的：关掉音乐，音效照响
+  const musBtn = document.getElementById('musBtn');
+  if (musBtn) {
+    musBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      MUSIC.unlock();
+      const v = MUSIC.setOn(!MUSIC.on);
+      musBtn.classList.toggle('on', v);
+      musBtn.setAttribute('aria-pressed', v ? 'true' : 'false');
+      if (v) SFX.tick(false);
+    });
+  }
+
+  /* ==========================================================================
+     09 每帧更新
+     ========================================================================== */
+  const clamp01 = function (v) { return v < 0 ? 0 : (v > 1 ? 1 : v); };
+
+  /* 开场待机：星海缓慢旋转，星星悬在上方作视觉锚点 */
+  function updateStandby(dt) {
+    updateSea(dt);
+    starPos.set(0, view.halfH * 0.70 + Math.sin(time * 1.1) * 0.06, 0);
+    starOp = Math.min(1.0, starOp + dt * 1.8);
+  }
+
+  /* 星海：粒子被轻轻拉向自己在星海里的"家"，家随时间绕轴缓慢旋转；鼠标仍可推开 */
+  function seaStep(i, ix, dt, usePush) {
+    let x = pos[ix], y = pos[ix + 1], z = pos[ix + 2];
+    let vx = vel[ix], vy = vel[ix + 1], vz = vel[ix + 2];
+
+    if (usePush) {
+      const dx = x - mouseWorld.x, dy = y - mouseWorld.y;
+      const d2 = dx * dx + dy * dy;
+      const R = view.mouseR;
+      if (d2 < R * R && d2 > 0.0001) {
+        const d = Math.sqrt(d2);
+        const f = 1 - d / R;
+        const acc = 16 * f * f;
+        vx += (dx / d) * acc * dt;
+        vy += (dy / d) * acc * dt;
+      }
+    }
+
+    // 目标点绕竖轴缓慢旋转（离轴越近越快），形成银河一样的缓慢流动
+    const a  = time * CONFIG.seaSpin * seaSpd[i];
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const tx = seaT[ix] * ca - seaT[ix + 2] * sa;
+    const tz = seaT[ix] * sa + seaT[ix + 2] * ca;
+    const ty = seaT[ix + 1];
+
+    vx += (tx - x) * CONFIG.seaSpring * dt;
+    vy += (ty - y) * CONFIG.seaSpring * dt;
+    vz += (tz - z) * CONFIG.seaSpring * dt;
+
+    // 大尺度流场：只跟位置有关，相邻粒子一起缓缓流动
+    vx += Math.sin(time * 0.55 + y * 0.75) * 0.5 * dt;
+    vy += Math.cos(time * 0.48 + x * 0.75) * 0.5 * dt;
+
+    const damp = Math.exp(-CONFIG.seaDamp * dt);
+    vx *= damp; vy *= damp; vz *= damp;
+
+    const sp2 = vx * vx + vy * vy + vz * vz;
+    if (sp2 > 81) {                        // 限速 9，避免飞得太急
+      const s = 9 / Math.sqrt(sp2);
+      vx *= s; vy *= s; vz *= s;
+    }
+
+    x += vx * dt; y += vy * dt; z += vz * dt;
+
+    pos[ix] = x; pos[ix + 1] = y; pos[ix + 2] = z;
+    vel[ix] = vx; vel[ix + 1] = vy; vel[ix + 2] = vz;
+  }
+
+  function updateSea(dt) {
+    for (let i = 0; i < N; i++) seaStep(i, i * 3, dt, true);
+    posAttr.needsUpdate = true;
+  }
+
+  function updateGather(dt) {
+    gatherElapsed += dt;
+    const t = gatherElapsed;
+
+    // 星星：沿轨迹移动，第一次落地时给一个小的辉光脉冲
+    starAt(t, starPos);
+    if (!starBounced && t >= STAR_IMPACT_T) {
+      starBounced = true;
+      pulseBloom(0.5, 0.12);
+    }
+    const hs = starHeightParam(t);
+
+    // 鼠标排斥完全关闭
+    const swirl = CONFIG.swirlTurns * Math.PI * 2;
+    for (let i = 0; i < N; i++) {
+      const ix = i * 3;
+
+      if (t < aDelay[i]) {                    // 还没被星星扫到：继续在星海里漂浮
+        seaStep(i, ix, dt, false);
+        continue;
+      }
+
+      if (!trig[i]) {                         // 触发瞬间记下起点，之后按轨迹飞向树
+        trig[i] = 1;
+        gStart[ix] = pos[ix]; gStart[ix + 1] = pos[ix + 1]; gStart[ix + 2] = pos[ix + 2];
+      }
+
+      const lt = clamp01((t - aDelay[i]) / aDur[i]);
+      const e  = lt * lt * (3 - 2 * lt);      // smoothstep：起步由慢到快，落位时速度归零
+      const m  = 1 - e;
+      // 速度连续：保留触发瞬间的漂移速度，按 exp 衰减并随 (1-e) 归零
+      const k  = 0.35 * (1 - Math.exp(-(t - aDelay[i]) / 0.35)) * m;
+
+      // 旋风：起点相对树位的偏移绕树轴旋转，角度随 e 从 0 增长到 swirl，
+      // 同时偏移量按 (1-e) 收缩 —— 粒子一圈圈卷进树里，到位时旋转与偏移同时归零
+      const dx = gStart[ix]     - treeT[ix];
+      const dy = gStart[ix + 1] - treeT[ix + 1];
+      const dz = gStart[ix + 2] - treeT[ix + 2];
+      const phi = swirl * e;
+      const cs = Math.cos(phi), sn = Math.sin(phi);
+
+      pos[ix]     = treeT[ix]     + (dx * cs - dz * sn) * m + vel[ix]     * k;
+      pos[ix + 1] = treeT[ix + 1] + dy * m + vel[ix + 1] * k;
+      pos[ix + 2] = treeT[ix + 2] + (dx * sn + dz * cs) * m + vel[ix + 2] * k;
+    }
+    posAttr.needsUpdate = true;
+
+    heroUniforms.uGather.value = t;
+    // 灯带跟随星星的高度逐段点亮
+    heroUniforms.uLight.value = hs;
+    heroUniforms.uTreeMix.value = hs;
+
+    // 地面光环 / 雪地光晕 / 雪花：螺旋后段开始浮现
+    const gt = clamp01((t - (CONFIG.starFall + CONFIG.spiralDur * 0.55)) /
+                       (CONFIG.spiralDur * 0.45 + CONFIG.dockDur));
+    ringSys.material.uniforms.uOpacity.value = gt * 0.85;
+    haloMatBig.opacity = gt * 0.22;
+    haloMatWarm.opacity = gt * 0.18;
+    nebula.material.opacity = gt * 0.34;
+
+    if (t >= GATHER_T) enterTree();
+  }
+
+  /* 炸开悬浮：先向外冲出（缓出），然后停在半空缓缓漂浮；鼠标可以把星尘推开 */
+  function updateBurst(dt) {
+    burstElapsed += dt;
+    const kb = clamp01(burstElapsed / CONFIG.burstOut);
+    const kk = 1 - Math.pow(1 - kb, 3);                 // 缓出：冲出去很快，然后停住
+
+    // 整团星尘绕竖轴缓慢自转
+    const a  = time * CONFIG.burstSpin;
+    const ca = Math.cos(a), sa = Math.sin(a);
+
+    const push = pointerActive && mouseWorldReady;
+    const R = view.mouseR;
+
+    for (let i = 0; i < N; i++) {
+      const ix = i * 3;
+      const bx = burstPos[ix], bz = burstPos[ix + 2];
+      const tx = bx * ca - bz * sa;
+      const tz = bx * sa + bz * ca;
+      const ty = burstPos[ix + 1];
+
+      if (kb < 1) {                                     // 冲出阶段：直接插值，不做物理
+        pos[ix]     = gStart[ix]     + (tx - gStart[ix])     * kk;
+        pos[ix + 1] = gStart[ix + 1] + (ty - gStart[ix + 1]) * kk;
+        pos[ix + 2] = gStart[ix + 2] + (tz - gStart[ix + 2]) * kk;
+        vel[ix] = 0; vel[ix + 1] = 0; vel[ix + 2] = 0;
+        continue;
+      }
+
+      // 悬浮阶段：弹簧拉向悬浮位 + 阻尼 + 鼠标推开 + 大尺度缓慢流场
+      let x = pos[ix], y = pos[ix + 1], z = pos[ix + 2];
+      let vx = vel[ix], vy = vel[ix + 1], vz = vel[ix + 2];
+
+      if (push) {
+        const dx = x - mouseWorld.x, dy = y - mouseWorld.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < R * R && d2 > 0.0001) {
+          const d = Math.sqrt(d2);
+          const f = 1 - d / R;
+          const acc = 16 * f * f;
+          vx += (dx / d) * acc * dt;
+          vy += (dy / d) * acc * dt;
+        }
+      }
+
+      vx += (tx - x) * CONFIG.burstSpring * dt;
+      vy += (ty - y) * CONFIG.burstSpring * dt;
+      vz += (tz - z) * CONFIG.burstSpring * dt;
+
+      vx += Math.sin(time * 0.55 + y * 0.75) * 0.4 * dt;
+      vy += Math.cos(time * 0.48 + x * 0.75) * 0.4 * dt;
+
+      const damp = Math.exp(-CONFIG.burstDamp * dt);
+      vx *= damp; vy *= damp; vz *= damp;
+
+      const sp2 = vx * vx + vy * vy + vz * vz;
+      if (sp2 > 81) { const s = 9 / Math.sqrt(sp2); vx *= s; vy *= s; vz *= s; }
+
+      pos[ix] = x + vx * dt; pos[ix + 1] = y + vy * dt; pos[ix + 2] = z + vz * dt;
+      vel[ix] = vx; vel[ix + 1] = vy; vel[ix + 2] = vz;
+    }
+    posAttr.needsUpdate = true;
+
+    // 彩灯熄灭、树顶星淡出、地面光环 / 雪地光晕 / 星云一起退掉
+    const fade = clamp01(burstElapsed / 0.55);
+    heroUniforms.uLight.value   = Math.max(0, 1 - burstElapsed / 0.30);
+    heroUniforms.uTreeMix.value = Math.max(0, 1 - fade);
+    starOp = Math.max(0, 1 - burstElapsed / 0.40);
+    const k = 1 - fade;
+    ringSys.material.uniforms.uOpacity.value = k * 0.85;
+    haloMatBig.opacity  = k * 0.22;
+    haloMatWarm.opacity = k * 0.18;
+    nebula.material.opacity = k * 0.34;
+  }
+
+  /* 握拳收回：星尘从悬浮位螺旋归位（自下而上），灯带按高度重新逐段点亮 */
+  function updateRegroup(dt) {
+    regroupElapsed += dt;
+    const t = regroupElapsed;
+    const swirl = CONFIG.regroupSwirl * Math.PI * 2;
+
+    for (let i = 0; i < N; i++) {
+      const ix = i * 3;
+      const lt = clamp01((t - rgDelay[i]) / rgDur[i]);
+      const e  = lt * lt * (3 - 2 * lt);              // 起步由慢到快，落位速度归零
+      const m  = 1 - e;
+      // 与汇聚同一种"旋风"：相对树位的偏移绕树轴旋转，角度随 e 增长，偏移量按 (1-e) 收缩
+      const dx = gStart[ix]     - treeT[ix];
+      const dy = gStart[ix + 1] - treeT[ix + 1];
+      const dz = gStart[ix + 2] - treeT[ix + 2];
+      const phi = swirl * e;
+      const cs = Math.cos(phi), sn = Math.sin(phi);
+
+      pos[ix]     = treeT[ix]     + (dx * cs - dz * sn) * m;
+      pos[ix + 1] = treeT[ix + 1] + dy * m;
+      pos[ix + 2] = treeT[ix + 2] + (dx * sn + dz * cs) * m;
+    }
+    posAttr.needsUpdate = true;
+
+    // 灯带：稍等粒子开始归位后，自下而上重新点亮
+    const hs = clamp01((t - 0.30) / (REGROUP_T - 0.55));
+    const hl = hs * hs * (3 - 2 * hs);
+    heroUniforms.uLight.value   = hl;
+    heroUniforms.uTreeMix.value = hl;
+
+    // 地面光环 / 雪地光晕 / 星云 / 树顶星：在粒子落位的后段一起浮现
+    const fin = clamp01((t - (REGROUP_T - 0.75)) / 0.70);
+    ringSys.material.uniforms.uOpacity.value = fin * 0.85;
+    haloMatBig.opacity  = fin * 0.22;
+    haloMatWarm.opacity = fin * 0.18;
+    nebula.material.opacity = fin * 0.34;
+    starOp = fin;
+
+    if (t >= REGROUP_T) enterTree();
+  }
+
+  function updateReset(dt) {
+    resetElapsed += dt;
+    const r = clamp01(resetElapsed / CONFIG.resetDur);
+    const eInOut = r < 0.5 ? 4 * r * r * r : 1 - Math.pow(-2 * r + 2, 3) / 2;
+
+    // 汇聚进度反向走，颜色 / 尺寸自然退回星海外观
+    const g = GATHER_T * (1 - eInOut);
+    heroUniforms.uGather.value = g;
+
+    // 从"炸开悬浮"重播时，灯带 / 树顶星 / 光环此刻是灭的：
+    // 头 0.5 秒把它们从起点平滑带回到正常曲线，避免一帧跳亮
+    const blend = clamp01(resetElapsed / 0.5);
+    const carry = function (from, natural) {
+      return from < natural ? from + (natural - from) * blend : natural;
+    };
+    const hs = starHeightParam(g);
+    heroUniforms.uLight.value   = carry(resetLightFrom, hs);
+    heroUniforms.uTreeMix.value = carry(resetMixFrom, hs);
+
+    for (let i = 0; i < N; i++) {
+      const ix = i * 3;
+      const lt = clamp01((g - aDelay[i]) / aDur[i]);
+      const e = lt * lt * (3 - 2 * lt);
+      const back = 1 - e;
+      // 从"粒子当前所在的位置"退回星海里的"家"
+      // （成树状态下出发 = 树位；炸开悬浮状态下出发 = 悬浮位）
+      pos[ix]     = gStart[ix]     + (seaT[ix]     - gStart[ix])     * back;
+      pos[ix + 1] = gStart[ix + 1] + (seaT[ix + 1] - gStart[ix + 1]) * back;
+      pos[ix + 2] = gStart[ix + 2] + (seaT[ix + 2] - gStart[ix + 2]) * back;
+    }
+    posAttr.needsUpdate = true;
+
+    // 旋转就近归位
+    hero.rotation.y = treeRotFrom + (treeRotTo - treeRotFrom) * eInOut;
+
+    const fade = 1 - eInOut;
+    starOp = carry(resetStarFrom, fade);
+    ringSys.material.uniforms.uOpacity.value = carry(resetRingFrom, fade * 0.85);
+    haloMatBig.opacity  = carry(resetHaloFrom, fade * 0.22);
+    haloMatWarm.opacity = carry(resetWarmFrom, fade * 0.18);
+    nebula.material.opacity = carry(resetNebFrom, fade * 0.34);
+    bloomTarget = 0;
+    bloomFlash = Math.max(0, bloomFlash - dt * 2);
+
+    if (r >= 1) finishReset();
+  }
+
+  /* ==========================================================================
+     10 主循环 / 自适应 / 后期
+     ========================================================================== */
+  let time = 0;
+  let pointerInfluence = 0;
+
+  function layoutCamera() {
+    const halfH = 6.0;
+    const halfW = IS_MOBILE ? 3.45 : 4.6;
+    const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+    const dH = halfH / tan;
+    const dW = halfW / (tan * camera.aspect);
+    camBase.set(0, 1.6, Math.max(dH, dW));
+    camera.position.copy(camBase);
+    camera.lookAt(lookTarget);
+
+    view.halfH = camBase.z * tan;
+    view.halfW = view.halfH * camera.aspect;
+    view.worldPerPx = (view.halfH * 2) / Math.max(window.innerHeight, 1);
+    view.mouseR = 120 * view.worldPerPx;      // 鼠标排斥半径 ≈ 120px
+  }
+
+  function onResize() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const dpr = Math.min(window.devicePixelRatio || 1, QUALITY.maxDPR);
+
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+
+    renderer.setPixelRatio(dpr);
+    renderer.setSize(w, h);
+    applyComposerDPR();       // 后处理分辨率 = 满档 × 当前性能档位
+
+    for (let i = 0; i < allMaterials.length; i++) {
+      allMaterials[i].uniforms.uPixelRatio.value = renderer.getPixelRatio();
+    }
+
+    layoutCamera();
+
+    rebuildSeaTargets();       // 星海"家"的位置跟着视口重排
+    if (seaBuilt) heroGeo.getAttribute('aSeaT').needsUpdate = true;
+    ground.rebuild();
+    if (phase === PHASE.STANDBY) {
+      // 待机时直接把粒子放回新的星海位置，避免开场先飞一阵
+      for (let i = 0; i < N; i++) {
+        pos[i * 3]     = seaT[i * 3];
+        pos[i * 3 + 1] = seaT[i * 3 + 1];
+        pos[i * 3 + 2] = seaT[i * 3 + 2];
+        vel[i * 3] = 0; vel[i * 3 + 1] = 0; vel[i * 3 + 2] = 0;
+      }
+      posAttr.needsUpdate = true;
+    }
+  }
+  window.addEventListener('resize', onResize);
+  window.addEventListener('orientationchange', onResize);
+
+  // 后期
+  const composer = new EffectComposer(renderer);
+  composer.setPixelRatio(Math.min(renderer.getPixelRatio(), QUALITY.composerDPR));
+  composer.setSize(window.innerWidth, window.innerHeight);
+  composer.addPass(new RenderPass(scene, camera));
+
+  const bloomPass = new UnrealBloomPass(
+    new THREE.Vector2(window.innerWidth, window.innerHeight),
+    QUALITY.bloom.strength, QUALITY.bloom.radius, QUALITY.bloom.threshold
+  );
+  composer.addPass(bloomPass);
+  composer.addPass(new OutputPass());
+
+  const clock = new THREE.Clock();
+
+  /* ---------- 10-1 帧率监测与自适应降级 ----------
+     手势推理和粒子渲染抢同一块 GPU：一旦掉帧，先降手势识别频率，再降后处理分辨率，
+     帧率恢复后再逐级升回去。0 = 满档。 */
+  const PERF = {
+    acc: 0, frames: 0, fps: 60,
+    level: 0,
+    lowT: 0, highT: 0,
+    baseDPR: Math.min(renderer.getPixelRatio(), QUALITY.composerDPR)
+  };
+  const PERF_DPR = [1.0, 0.85, 0.72, 0.60];    // 后处理分辨率（相对满档）
+  const PERF_FPS = [18, 14, 11, 9];           // 手势识别频率
+
+  function applyComposerDPR() {
+    const base = Math.min(renderer.getPixelRatio(), QUALITY.composerDPR);
+    PERF.baseDPR = base;
+    composer.setPixelRatio(Math.max(0.75, base * PERF_DPR[PERF.level]));
+    composer.setSize(window.innerWidth, window.innerHeight);
+  }
+
+  function setPerfLevel(lv) {
+    PERF.level = lv;
+    applyComposerDPR();
+    if (typeof GEST !== 'undefined') GEST.every = 1000 / PERF_FPS[lv];
+  }
+
+  function perfTick(rawDt) {
+    PERF.acc += rawDt;
+    PERF.frames++;
+    if (PERF.acc < 1) return;
+    PERF.fps = PERF.frames / PERF.acc;
+    PERF.acc = 0;
+    PERF.frames = 0;
+
+    if (!GEST_ON()) {                           // 没开手势就不需要降级
+      if (PERF.level !== 0) setPerfLevel(0);
+      PERF.lowT = 0; PERF.highT = 0;
+      return;
+    }
+    if (PERF.fps < 40)      { PERF.lowT += 1;  PERF.highT = 0; }
+    else if (PERF.fps > 57) { PERF.highT += 1; PERF.lowT = 0; }
+    else                    { PERF.lowT = 0;   PERF.highT = 0; }
+
+    if (PERF.lowT >= 2 && PERF.level < 3)        { setPerfLevel(PERF.level + 1); PERF.lowT = 0; }
+    else if (PERF.highT >= 5 && PERF.level > 0)  { setPerfLevel(PERF.level - 1); PERF.highT = 0; }
+  }
+
+  function animate() {
+    requestAnimationFrame(animate);
+
+    const rawDt = clock.getDelta();
+    const dt = Math.min(rawDt, 0.05);
+    time += dt;
+    phaseElapsed += dt;
+    if (rawDt < 0.25) perfTick(rawDt);          // 切后台回来的那一帧不算
+
+    for (let i = 0; i < allMaterials.length; i++) {
+      allMaterials[i].uniforms.uTime.value = time;
+    }
+
+    // 鼠标世界坐标（z=0 平面）
+    pointerSm.lerp(pointerTarget, 1 - Math.pow(0.001, dt));
+    if (pointerActive) {
+      pointerInfluence = Math.min(1, pointerInfluence + dt * 3);
+      const w = pointerToWorld(pointerSm.x, pointerSm.y);
+      mouseWorld.set(w.x, w.y, 0);
+      mouseWorldReady = true;
+    }
+
+    switch (phase) {
+      case PHASE.STANDBY:  updateStandby(dt);  break;
+      case PHASE.GATHER:   updateGather(dt);   break;
+      case PHASE.BURST:    updateBurst(dt);    break;
+      case PHASE.REGROUP:  updateRegroup(dt);  break;
+      case PHASE.RESET:    updateReset(dt);    break;
+      case PHASE.TREE: {
+        // 只有 TREE 阶段自转 + 视差；转速在 0.8 秒内从 0 缓入，避免成树瞬间突然转起来
+        const ramp = clamp01(phaseElapsed / 0.8);
+        const rotRamp = ramp * ramp * (3 - 2 * ramp);
+        treeRot += dt * CONFIG.rotateSpeed * rotRamp;
+        hero.rotation.y = treeRot;
+        hero.scale.setScalar(1 + 0.006 * Math.sin(time * 0.8));
+        break;
+      }
+    }
+
+    // 炸开悬浮：粒子向银白发光的雪尘过渡；收回时平滑还原成树色
+    const burstTarget = (phase === PHASE.BURST) ? 1 : 0;
+    burstMix += (burstTarget - burstMix) * Math.min(1, dt * 3.2);
+    heroUniforms.uBurst.value = burstMix;
+
+    // 底部银白粒子带：待机 / 炸开悬浮时鼠标可推开，成树后关闭排斥
+    const pushOn = (phase === PHASE.STANDBY || phase === PHASE.BURST);
+    ground.update(dt, time, pushOn);
+    const groundTarget = (phase === PHASE.TREE) ? 0.45 : 0.85;
+    groundOp += (groundTarget - groundOp) * Math.min(1, dt * 2.5);   // 平滑过渡，不做一帧跳变
+    ground.material.uniforms.uOpacity.value = groundOp;
+
+    // 相机视差（待机与汇聚阶段幅度更小，成树后恢复）
+    const px = (phase === PHASE.TREE ? 1 : 0.45) * CONFIG.parallax;
+    camera.position.x = camBase.x + pointerSm.x * px;
+    camera.position.y = camBase.y + pointerSm.y * px * 0.55;
+    camera.lookAt(lookTarget);
+
+    // 星海层次：待机与汇聚期间拉开亮星与暗星
+    const seaTarget = (phase === PHASE.STANDBY || phase === PHASE.GATHER) ? 1 : 0;
+    seaMix += (seaTarget - seaMix) * Math.min(1, dt * 2.2);
+    heroUniforms.uSea.value = seaMix;
+
+    // 星星：脉动 + 轻微摆动（不整圈转，像挂在树顶的饰物）；被金色流光"叮"一下时弹一下
+    if (starKick > 0) starKick = Math.max(0, starKick - dt * 2.6);
+    const kick = starKick > 0 ? Math.sin(starKick * Math.PI) * 0.30 : 0;
+    const starPulse = 1 + 0.06 * Math.sin(time * 2.0) + kick;
+    starObj.position.copy(starPos);
+    starObj.scale.setScalar(starScale * starPulse);
+    starObj.rotation.z = Math.sin(time * 0.45) * 0.08;
+    starObj.rotation.y = Math.sin(time * 0.33) * 0.15;
+    starMat.uniforms.uTime.value = time;
+    // 待机时星星是画面唯一的焦点，提亮一档；成树后回落到正常，避免过曝
+    const starGainTarget = (phase === PHASE.STANDBY) ? 1.55 : (1.0 + kick * 1.4);
+    starGainCur += (starGainTarget - starGainCur) * Math.min(1, dt * 2.5);
+    starMat.uniforms.uGain.value = starGainCur;
+    starMat.uniforms.uOpacity.value = starOp;
+    starObj.visible = starOp > 0.002;
+    starHalo.position.copy(starPos);
+    starHalo.scale.setScalar(2.5 * (1 + 0.05 * Math.sin(time * 1.6) + kick * 0.8));
+    starHalo.material.opacity = starOp * (phase === PHASE.STANDBY ? 0.34 : 0.26);
+
+    // 雪花：默认不飘；右手拇指食指捏合一下开，再捏一下关
+    const snowTarget = snowForce ? 0.98 : 0;
+    snowOp += (snowTarget - snowOp) * Math.min(1, dt * 1.8);
+    snow.material.uniforms.uOpacity.value = snowOp;
+    if (snowOp > 0.01) snow.update(time);
+
+    // 烟花火箭 + 烟花 + 金色流光（流光贴着旋转的树走；火箭不跟树转，否则落点会偏）
+    rocket.update(dt);
+    burst.update(dt);
+    comet.object.rotation.y = hero.rotation.y;
+    comet.update(dt);
+    // 辉光脉冲：先渐起到目标值，再自然衰减（不做一帧跳变）
+    if (bloomTarget > 0) {
+      bloomFlash = Math.min(bloomTarget, bloomFlash + (bloomTarget / bloomAttack) * dt);
+      if (bloomFlash >= bloomTarget) bloomTarget = 0;
+    } else if (bloomFlash > 0) {
+      bloomFlash = Math.max(0, bloomFlash - dt * 1.8);
+    }
+    // 辉光：星海 / 汇聚阶段压低一些，避免碎亮点糊成一片；成树后恢复
+    const bloomBase = (phase === PHASE.STANDBY || phase === PHASE.GATHER)
+      ? QUALITY.bloom.strength * 0.80
+      : QUALITY.bloom.strength;
+    bloomCur += (bloomBase - bloomCur) * Math.min(1, dt * 3);
+    bloomPass.strength = bloomCur + bloomFlash * 0.45;
+
+    if (burstFlashT > 0) {
+      burstFlashT = Math.max(0, burstFlashT - dt / 0.45);
+      const k = 1 - burstFlashT;
+      burstFlash.scale.setScalar(1.2 + k * 4.2);
+      burstFlash.material.opacity = burstFlashT * burstFlashT * 0.85;
+      if (burstFlashT === 0) burstFlash.visible = false;
+    }
+
+    // 星尘缓慢旋转
+    dustSys.object.rotation.y = -time * 0.018;
+
+    composer.render();
+
+    // 手势识别放在渲染之后：即使推理慢，也不会把这一帧的粒子渲染一起拖后
+    if (typeof GEST !== 'undefined' && GEST.on) gestureStep(performance.now());
+  }
+
+  /* ==========================================================================
+     11 手势控制（MediaPipe HandLandmarker · numHands: 2）
+        · 单指（任一手）        STANDBY 时汇聚成树
+        · 右手拇指+食指捏合     飘雪 开 / 关（默认关）
+        · 左手食指+中指并拢     TREE 时放一束彩色烟花
+        · 右手食指+中指并拢     TREE 时放一道金色流光（沿彩灯螺旋爬到树顶）
+        · 右手五指张开          TREE 时把树炸开成悬浮星尘
+        · 握拳（任一手）        BURST 时把星尘收回成树
+     优先级：右手捏合 > 右手二指 > 右手张开 > 左手二指 > 单指 > 握拳
+     ========================================================================== */
+  const MP_URL   = 'https://fastly.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+  const MP_WASM  = MP_URL + '/wasm';
+  // 主源 + 备用源（都测过可达；主源失败会自动换备用源）
+  const MP_MODELS = [
+    'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+    'https://cdn.jsdelivr.net/gh/google-ai-edge/mediapipe-samples@main/examples/hand_landmarker/js/hand_landmarker.task'
+  ];
+
+  // 带进度回调的下载（拿不到 content-length 时退化为一次性读取）
+  async function fetchWithProgress(url, onProgress) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const total = Number(res.headers.get('content-length') || 0);
+    if (!res.body || !total || !res.body.getReader) {
+      const ab = await res.arrayBuffer();
+      if (onProgress) onProgress(1);
+      return new Uint8Array(ab);
+    }
+    const reader = res.body.getReader();
+    const chunks = [];
+    let got = 0;
+    for (;;) {
+      const r = await reader.read();
+      if (r.done) break;
+      chunks.push(r.value);
+      got += r.value.length;
+      if (onProgress) onProgress(Math.min(1, got / total));
+    }
+    const out = new Uint8Array(got);
+    let off = 0;
+    for (let i = 0; i < chunks.length; i++) { out.set(chunks[i], off); off += chunks[i].length; }
+    return out;
+  }
+
+  const GEST = {
+    on: false,
+    loading: false,
+    landmarker: null,
+    stream: null,
+    video: document.getElementById('camVideo'),
+    canvas: document.getElementById('camCanvas'),
+    box:   document.getElementById('cam'),
+    tag:   document.getElementById('camTag'),
+    btn:   document.getElementById('camStart'),
+    prog:  document.getElementById('camProg'),
+    ctx:   null,
+    lastDetect: 0,
+    every: 1000 / 18,                    // 识别频率约 18fps（掉帧时会自动降档，见 PERF）
+    cnt:  { point: 0, pinch: 0, twoR: 0, palm: 0, thumb: 0, fist: 0 },
+    last: { summon: 0, fire: 0, comet: 0, burst: 0, regroup: 0, snow: 0 },
+    muteAll: 0,                          // 捏合触发后的全局手势屏蔽（毫秒时间戳）
+    mutePalm: 0,                         // 右手二指触发后对"五指张开"的屏蔽
+    resumeAt: 0,                         // 拖拽小窗后，暂停识别到这个时间点为止
+    hands: 0,
+    hitT: 0
+  };
+  GEST.ctx = GEST.canvas.getContext('2d');
+
+  /* ---------- 11-1 小窗：拖拽 / 收起 ---------- */
+  let camDragging = false;               // 拖拽中：舞台视差与手势识别都暂停
+  let camPos = null;                     // { rx, ry }，按视口比例存，窗口变了也不会跑偏
+  let camPending = null;                 // 按下但还没判定是点击还是拖拽
+  let camSwallow = false;                // 拖完之后紧跟着的那次 click 要吃掉
+  const camMinBtn = document.getElementById('camMin');
+  const camExpBtn = document.getElementById('camExp');
+  const CAM_POS_KEY = 'tree-cam-pos';
+  const CAM_EDGE = 8;
+
+  function camRead(key) {
+    try { return window.localStorage.getItem(key); } catch (e) { return null; }
+  }
+  function camWrite(key, val) {
+    try { window.localStorage.setItem(key, val); } catch (e) { /* 隐私模式写不进去，忽略 */ }
+  }
+
+  // 把小窗夹在视口内（rx / ry 是相对视口的比例）
+  function camPlace(rx, ry) {
+    const box = GEST.box;
+    const vw = Math.max(window.innerWidth, 1), vh = Math.max(window.innerHeight, 1);
+    const maxX = Math.max(CAM_EDGE, vw - box.offsetWidth  - CAM_EDGE);
+    const maxY = Math.max(CAM_EDGE, vh - box.offsetHeight - CAM_EDGE);
+    const x = Math.min(Math.max(CAM_EDGE, rx * vw), maxX);
+    const y = Math.min(Math.max(CAM_EDGE, ry * vh), maxY);
+    box.style.left = x + 'px';
+    box.style.top  = y + 'px';
+    return { x: x, y: y };
+  }
+  function camApply() {
+    if (camPos) camPlace(camPos.rx, camPos.ry);
+  }
+
+  GEST.box.addEventListener('pointerdown', function (e) {
+    if (e.button !== undefined && e.button !== 0) return;
+    camPending = {
+      id: e.pointerId,
+      x0: e.clientX, y0: e.clientY,
+      left: GEST.box.offsetLeft, top: GEST.box.offsetTop
+    };
+  });
+
+  window.addEventListener('pointermove', function (e) {
+    if (!camPending || e.pointerId !== camPending.id) return;
+    const dx = e.clientX - camPending.x0, dy = e.clientY - camPending.y0;
+    if (!camDragging) {
+      if (dx * dx + dy * dy < 25) return;            // 5px 以内算点击，不进拖拽
+      camDragging = true;
+      camSwallow = true;
+      GEST.box.classList.add('dragging');
+    }
+    const vw = Math.max(window.innerWidth, 1), vh = Math.max(window.innerHeight, 1);
+    const p = camPlace((camPending.left + dx) / vw, (camPending.top + dy) / vh);
+    camPos = { rx: p.x / vw, ry: p.y / vh };
+  }, { passive: true });
+
+  function camEndDrag(e) {
+    if (!camPending || (e && e.pointerId !== camPending.id)) return;
+    const wasDrag = camDragging;
+    camPending = null;
+    if (!wasDrag) return;
+    camDragging = false;
+    GEST.box.classList.remove('dragging');
+    GEST.resumeAt = performance.now() + 300;         // 松手 0.3s 后再恢复识别
+    if (camPos) camWrite(CAM_POS_KEY, JSON.stringify(camPos));
+    setTimeout(function () { camSwallow = false; }, 60);
+  }
+  window.addEventListener('pointerup', camEndDrag);
+  window.addEventListener('pointercancel', camEndDrag);
+
+  // 拖拽结束时紧跟的那次 click 不该触发"开启手势"或收起按钮
+  GEST.box.addEventListener('click', function (e) {
+    if (!camSwallow) return;
+    camSwallow = false;
+    e.stopPropagation();
+    e.preventDefault();
+  }, true);
+
+  if (camMinBtn) {
+    camMinBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      GEST.box.classList.add('min');
+      SFX.tick(false);
+      setTimeout(camApply, 320);                     // 尺寸过渡结束后再夹一次
+    });
+  }
+  if (camExpBtn) {
+    camExpBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      GEST.box.classList.remove('min');
+      SFX.tick(false);
+      setTimeout(camApply, 320);
+    });
+  }
+
+  (function camInit() {
+    // 初始一律收起：只露一个 40px 的手形图标，点一下展开（收起状态不记忆，每次打开都是收起的）
+    GEST.box.classList.add('min');
+    const saved = camRead(CAM_POS_KEY);
+    if (saved) {
+      try {
+        const o = JSON.parse(saved);
+        if (o && isFinite(o.rx) && isFinite(o.ry)) camPos = { rx: o.rx, ry: o.ry };
+      } catch (e) { camPos = null; }
+    }
+    camApply();
+    window.addEventListener('resize', camApply);
+  })();
+
+  const HAND_EDGES = [
+    [0,1],[1,2],[2,3],[3,4],
+    [0,5],[5,6],[6,7],[7,8],
+    [5,9],[9,10],[10,11],[11,12],
+    [9,13],[13,14],[14,15],[15,16],
+    [13,17],[17,18],[18,19],[19,20],[0,17]
+  ];
+  const HAND_FLIP = false;    // 若发现左右手判反，把它改成 true 即可
+
+  // 每个手势要稳住多少帧才触发（和下面的判定阈值保持一致）
+  const GEST_TH = { point: 5, pinch: 4, twoR: 4, palm: 6, thumb: 4, fist: 4 };
+  // 当前阶段哪些手势真的会触发 —— 进度线只给这些手势画，免得"填满了却没反应"
+  function gestureLive(name) {
+    if (phase === PHASE.STANDBY) return name === 'point';
+    if (phase === PHASE.TREE)    return name === 'pinch' || name === 'twoR' ||
+                                        name === 'palm'  || name === 'thumb';
+    if (phase === PHASE.BURST)   return name === 'fist' || name === 'pinch';
+    return false;
+  }
+  function setProg(k) {
+    if (!GEST.prog) return;
+    const v = k < 0 ? 0 : (k > 1 ? 1 : k);
+    GEST.prog.style.transform = 'scaleX(' + v.toFixed(3) + ')';
+  }
+
+  function vdist(a, b) {
+    const dx = a.x - b.x, dy = a.y - b.y, dz = (a.z || 0) - (b.z || 0);
+    return Math.sqrt(dx * dx + dy * dy + dz * dz);
+  }
+  function angDeg(a, b, c) {                 // b 处的夹角（度）
+    const v1x = a.x - b.x, v1y = a.y - b.y, v1z = (a.z || 0) - (b.z || 0);
+    const v2x = c.x - b.x, v2y = c.y - b.y, v2z = (c.z || 0) - (b.z || 0);
+    const n1 = Math.sqrt(v1x * v1x + v1y * v1y + v1z * v1z);
+    const n2 = Math.sqrt(v2x * v2x + v2y * v2y + v2z * v2z);
+    if (n1 < 1e-9 || n2 < 1e-9) return 180;
+    let cs = (v1x * v2x + v1y * v2y + v1z * v2z) / (n1 * n2);
+    cs = cs < -1 ? -1 : (cs > 1 ? 1 : cs);
+    return Math.acos(cs) * 180 / Math.PI;
+  }
+
+  // 食指 / 中指 / 无名指 / 小指：相邻两节是否伸直
+  function fingerUp(lm, tip, pip, mcp) {
+    return angDeg(lm[mcp], lm[pip], lm[tip]) > 158;
+  }
+  function thumbUp(lm) {
+    const s = vdist(lm[0], lm[9]) || 1e-9;
+    return (vdist(lm[4], lm[17]) / s) > 0.82 && angDeg(lm[2], lm[3], lm[4]) > 148;
+  }
+
+  // 单只手 → 手势名（空串表示没有匹配）
+  function classifyHand(lm) {
+    const s = vdist(lm[0], lm[9]) || 1e-9;
+    const idx  = fingerUp(lm, 8, 6, 5);
+    const mid  = fingerUp(lm, 12, 10, 9);
+    const ring = fingerUp(lm, 16, 14, 13);
+    const pink = fingerUp(lm, 20, 18, 17);
+    const pinch = (vdist(lm[4], lm[8]) / s) < 0.46;
+
+    if (pinch && mid && ring && pink) return 'pinch';      // 拇指+食指捏合，其余三指舒展
+
+    if (idx && mid && !ring && !pink) {
+      // 二指：食指与中指要并拢（张成 V 字不算，避免和"张开"混淆）
+      return (vdist(lm[8], lm[12]) / s) < 0.62 ? 'two' : '';
+    }
+
+    // 五指完全张开：拇指也必须伸开（捏合松手的那一下拇指是收着的）
+    if (idx && mid && ring && pink && (vdist(lm[4], lm[17]) / s) > 0.72) return 'palm';
+
+    if (idx && !mid && !ring && !pink) return 'point';     // 只伸食指
+
+    // 四指指尖都收回到掌心附近（放松的半握不算，避免误触）
+    if (!idx && !mid && !ring && !pink) {
+      const d8  = vdist(lm[8],  lm[0]) / s;
+      const d12 = vdist(lm[12], lm[0]) / s;
+      const d16 = vdist(lm[16], lm[0]) / s;
+      const d20 = vdist(lm[20], lm[0]) / s;
+      if (d8 < 1.32 && d12 < 1.32 && d16 < 1.28 && d20 < 1.28) {
+        return thumbUp(lm) ? 'thumb' : 'fist';   // 拇指伸直 = 竖拇指，否则是握拳
+      }
+    }
+    return '';
+  }
+
+  function sideOf(label) {
+    if (!label) return '';
+    const isLeft = (label === 'Left');
+    return (isLeft !== HAND_FLIP) ? 'L' : 'R';
+  }
+
+  // 骨架绘制：x 取反，与 CSS 镜像后的视频对齐
+  function drawHands(res) {
+    const c = GEST.canvas, v = GEST.video, ctx = GEST.ctx;
+    const w = v.videoWidth || 480, h = v.videoHeight || 360;
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    ctx.clearRect(0, 0, w, h);
+
+    const hands = (res && res.landmarks) || [];
+    if (!hands.length) return;
+
+    const lw = Math.max(2, w * 0.006);
+    const r  = Math.max(2.4, w * 0.008);
+
+    // 连线：两遍描边模拟发光（宽而淡 + 细而亮）。不用 shadowBlur —— Canvas 2D 里它很贵
+    ctx.lineCap = 'round';
+    for (let pass = 0; pass < 2; pass++) {
+      ctx.beginPath();
+      for (let i = 0; i < hands.length; i++) {
+        const lm = hands[i];
+        for (let e = 0; e < HAND_EDGES.length; e++) {
+          const a = lm[HAND_EDGES[e][0]], b = lm[HAND_EDGES[e][1]];
+          ctx.moveTo((1 - a.x) * w, a.y * h);
+          ctx.lineTo((1 - b.x) * w, b.y * h);
+        }
+      }
+      if (pass === 0) { ctx.lineWidth = lw * 2.6; ctx.strokeStyle = 'rgba(70, 200, 255, 0.20)'; }
+      else            { ctx.lineWidth = lw;       ctx.strokeStyle = 'rgba(110, 226, 255, 0.90)'; }
+      ctx.stroke();
+    }
+
+    // 关节点：按"关键点 / 普通点"合成两条 path，各 fill 一次（原来是 21 次 fill）
+    for (let pass = 0; pass < 2; pass++) {
+      ctx.beginPath();
+      for (let i = 0; i < hands.length; i++) {
+        const lm = hands[i];
+        for (let k = 0; k < lm.length; k++) {
+          if ((k % 4 === 0) !== (pass === 0)) continue;
+          const p = lm[k];
+          const x = (1 - p.x) * w, y = p.y * h;
+          ctx.moveTo(x + r, y);
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+        }
+      }
+      ctx.fillStyle = (pass === 0) ? 'rgba(255, 226, 160, 0.95)' : 'rgba(212, 240, 255, 0.92)';
+      ctx.fill();
+    }
+  }
+
+  const GEST_LABEL = {
+    summon:  '汇聚成树',
+    fire:    '彩色烟花',
+    comet:   '金色流光',
+    burst:   '炸开成星尘',
+    regroup: '收回成树',
+    snow:    '飘雪切换'
+  };
+
+  function fireGesture(kind, now) {
+    // 流光的音效本体实测 1.55s（到 -40dB），视觉 1.87s（cometDur + DRAIN）。
+    // 所以拉长到 2400：两串音绝不重叠，中间还留约 0.85s 干净的空气，听着松一点
+    const GAP = { summon: 1200, fire: 1500, comet: 2400, burst: 1400, regroup: 1200, snow: 1100 };
+    if (now - GEST.last[kind] < GAP[kind]) return '';
+    let ok = false;
+    if (kind === 'summon')       ok = actionSummon();
+    else if (kind === 'fire')    ok = actionFirework();
+    else if (kind === 'comet')   ok = actionComet();
+    else if (kind === 'burst')   ok = actionBurstToSea();
+    else if (kind === 'regroup') ok = actionRegroup();
+    else if (kind === 'snow')    ok = actionSnowToggle();
+    if (!ok) return '';
+
+    GEST.last[kind] = now;
+    GEST.hitT = 6;
+    GEST.box.classList.add('hit');
+    SFX.tick(true);                         // 手势触发确认：极轻的一声"嗒"
+    return GEST_LABEL[kind];
+  }
+
+  /* 由 animate() 在渲染完成后调用（不再单独跑一条 rAF 循环） */
+  function gestureStep(now) {
+    if (camDragging || now < GEST.resumeAt) { setProg(0); return; }   // 拖小窗时手在镜头前乱晃，先不判
+    if (now - GEST.lastDetect < GEST.every) return;
+    GEST.lastDetect = now;
+    if (!GEST.landmarker || GEST.video.readyState < 2) { setProg(0); return; }
+
+    let res = null;
+    try { res = GEST.landmarker.detectForVideo(GEST.video, now); } catch (e) { return; }
+
+    drawHands(res);
+
+    const hands = (res && res.landmarks) || [];
+    const hs    = (res && res.handedness) || [];
+    GEST.hands = hands.length;
+
+    let point = false, twoR = false, palmR = false, thumbR = false, fist = false, pinchR = false;
+    const names = [];
+    for (let i = 0; i < hands.length; i++) {
+      const g = classifyHand(hands[i]);
+      const side = sideOf(hs[i] && hs[i][0] && hs[i][0].categoryName);
+      const sideCn = (side === 'L') ? '左' : '右';
+      if (g === 'point')       { point = true; names.push(sideCn + '手·单指'); }
+      else if (g === 'pinch')  { names.push(sideCn + '手·捏合'); if (side === 'R') pinchR = true; }
+      else if (g === 'fist')   { fist = true; names.push(sideCn + '手·握拳'); }
+      else if (g === 'thumb')  { names.push(sideCn + '手·竖拇指'); if (side === 'R') thumbR = true; }
+      else if (g === 'two') {
+        if (side === 'R') twoR = true;
+        names.push(sideCn + '手·二指');
+      }
+      else if (g === 'palm' && side === 'R') { palmR = true; names.push('右手·张开'); }
+    }
+
+    const c = GEST.cnt;
+    c.point = point  ? c.point + 1 : 0;
+    c.pinch = pinchR ? c.pinch + 1 : 0;
+    c.twoR  = twoR   ? c.twoR  + 1 : 0;
+    c.palm  = palmR  ? c.palm  + 1 : 0;
+    c.thumb = thumbR ? c.thumb + 1 : 0;
+    c.fist  = fist   ? c.fist  + 1 : 0;
+
+    // 防误触 1：右手捏合触发后 0.7s 内屏蔽所有判定 —— 松手那一下的"五指张开"会被吞掉
+    // 防误触 2：右手二指触发后 0.6s 内屏蔽"五指张开" —— 二指 → 张开的过渡不会误炸
+    if (now < GEST.muteAll) {
+      c.point = 0; c.pinch = 0; c.twoR = 0; c.palm = 0; c.thumb = 0; c.fist = 0;
+    }
+    if (now < GEST.mutePalm) c.palm = 0;
+
+    // 进度线：取"最接近触发"的那个手势，稳住多久就填多满
+    let progK = 0;
+    for (const key in GEST_TH) {
+      if (!gestureLive(key)) continue;
+      const v = c[key] / GEST_TH[key];
+      if (v > progK) progK = v;
+    }
+    setProg(progK);
+
+    // 优先级：右手捏合 > 右手二指 > 右手张开 > 右手竖拇指 > 单指 > 握拳
+    let fired = '';
+    if (c.pinch >= 4) {
+      fired = fireGesture('snow', now);
+      if (fired) GEST.muteAll = now + 700;
+    }
+    else if (c.twoR >= 4) {
+      fired = fireGesture('comet', now);
+      if (fired) GEST.mutePalm = now + 600;
+    }
+    else if (c.palm >= 6)  fired = fireGesture('burst', now);
+    else if (c.thumb >= 4) fired = fireGesture('fire', now);
+    else if (c.point >= 5) fired = fireGesture('summon', now);
+    else if (c.fist >= 4)  fired = fireGesture('regroup', now);
+
+    if (fired) {
+      c.point = 0; c.pinch = 0; c.twoR = 0; c.palm = 0; c.thumb = 0; c.fist = 0;
+      GEST.tag.textContent = fired;
+    } else if (!hands.length) {
+      GEST.tag.textContent = '等待手进入画面';
+    } else {
+      GEST.tag.textContent = names.length ? names.join(' · ') : ('识别到 ' + hands.length + ' 只手');
+    }
+
+    if (GEST.hitT > 0) {
+      GEST.hitT--;
+      if (GEST.hitT <= 0) GEST.box.classList.remove('hit');
+    }
+  }
+
+  GEST.btn.addEventListener('click', async function () {
+    if (GEST.loading || GEST.on) return;
+    GEST.loading = true;
+    const label = GEST.btn.querySelector('span:last-child');
+    const setLabel = function (t) { if (label) label.textContent = t; };
+    setLabel('正在启动 …');
+    try {
+      if (!GEST.landmarker) {
+        setLabel('加载识别引擎 …');
+        const mod = await import(/* @vite-ignore */ MP_URL);
+        const vision = await mod.FilesetResolver.forVisionTasks(MP_WASM);
+
+        let modelBuf = null;
+        let lastErr = null;
+        for (let i = 0; i < MP_MODELS.length && !modelBuf; i++) {
+          try {
+            modelBuf = await fetchWithProgress(MP_MODELS[i], function (p) {
+              setLabel('下载手部模型 ' + Math.round(p * 100) + '%');
+            });
+          } catch (e) { lastErr = e; modelBuf = null; }
+        }
+        if (!modelBuf) throw lastErr || new Error('模型下载失败');
+
+        setLabel('初始化识别器 …');
+        const mk = function (delegate) {
+          return mod.HandLandmarker.createFromOptions(vision, {
+            baseOptions: { modelAssetBuffer: modelBuf, delegate: delegate },
+            runningMode: 'VIDEO',
+            numHands: 2
+          });
+        };
+        try {
+          GEST.landmarker = await mk('GPU');
+        } catch (eGpu) {
+          GEST.landmarker = await mk('CPU');   // 部分机器 GPU delegate 不可用
+        }
+      }
+
+      setLabel('打开摄像头 …');
+      GEST.stream = await Promise.race([
+        navigator.mediaDevices.getUserMedia({
+          // 模型输入只要 224×224，480×360 足够；分辨率降一档可以少解码、少上传纹理
+          video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 } },
+          audio: false
+        }),
+        new Promise(function (_, rej) {
+          setTimeout(function () { rej(new Error('摄像头无响应')); }, 20000);
+        })
+      ]);
+      GEST.video.srcObject = GEST.stream;
+      await GEST.video.play().catch(function () {});
+
+      GEST.on = true;
+      GEST.loading = false;
+      GEST.lastDetect = 0;
+      GEST.muteAll = 0;
+      GEST.mutePalm = 0;
+      GEST.btn.classList.add('hidden');
+      GEST.box.classList.add('live');
+      GEST.tag.textContent = '手势已就绪';
+      SFX.uiOn();                          // 开启成功：两个音的上行确认音
+      setHint(phase);                       // 手势识别由 animate() 在渲染后驱动
+    } catch (e) {
+      GEST.loading = false;
+      setLabel('启动失败 · 点此重试');
+      GEST.tag.textContent = '需要摄像头权限';
+    }
+  });
+
+  // 页面切到后台时关掉摄像头采集，回来再打开
+  document.addEventListener('visibilitychange', function () {
+    if (!GEST.stream) return;
+    const tracks = GEST.stream.getVideoTracks();
+    for (let i = 0; i < tracks.length; i++) tracks[i].enabled = !document.hidden;
+  });
+
+  /* ---------- 启动 ---------- */
+  layoutCamera();
+  heroUniforms.uGather.value = 0;
+  heroUniforms.uLight.value = 0;
+  heroUniforms.uTreeMix.value = 0;
+  heroUniforms.uSea.value = 1;
+  syncSnowBtn();
+  setHint(PHASE.STANDBY);
+
+  onResize();
+
+  // 预热：把场景里所有材质（含雪花 / 光环 / 烟花 / 星星）的着色器先编译好，
+  // 避免它们第一次出现的那一帧因为编译而卡顿
+  try { renderer.compile(scene, camera); } catch (e) { /* 忽略：不影响运行 */ }
+
+  // 再预热一次"首次绘制"：着色器编译完不代表顶点缓冲和贴图已上传，
+  // 把平时隐藏的烟花闪光和 3D 星星也临时显示出来渲染一帧，然后恢复
+  try {
+    burstFlash.visible = true;
+    burstFlash.material.opacity = 0.001;
+    starObj.visible = true;
+    starMat.uniforms.uOpacity.value = 0.001;
+    composer.render();
+  } catch (e) { /* 忽略：不影响运行 */ }
+  burstFlash.visible = false;
+  burstFlash.material.opacity = 0;
+  starObj.visible = false;
+  starMat.uniforms.uOpacity.value = 0;
+
+  composer.render();
+
+  loaderEl.classList.add('hidden');
+  setTimeout(function () { loaderEl.remove(); }, 1000);
+
+  animate();
+  </script>
+</body>
+</html>

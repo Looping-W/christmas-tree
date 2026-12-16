@@ -25,8 +25,8 @@ build/                         脚本产物，不进仓库，删了可重建
 ## 改代码前后
 
 ```bash
-python tests/check.py          # 语法 + 分区行号 + 设计红线 + vendor，四项全过再动手
-python tests/check.py --fix    # 分区行号漂了，自动改文档
+python tests/check.py          # 语法 + 分区行号 + 设计红线 + vendor + 常量，五项全过再动手
+python tests/check.py --fix    # 分区行号 / 常量漂了，自动改文档
 ```
 
 设计红线（不要引入渐变、外发光、圆角卡片、emoji 图标、滑音音效）写在本地 `docs/HANDOFF.md`，改之前先读。

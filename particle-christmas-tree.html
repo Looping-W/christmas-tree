@@ -558,6 +558,13 @@
     RESET: 'RESET'        // 重播：退回星海待机
   };
 
+  /* 手势触发的最小间隔（ms）：同名手势在这段时间内不重复响应。
+     这是"手感"总开关，所以跟 CONFIG / PHASE 放在一起，别再散回 11 区里。
+     comet 拉长到 2400 的原因：流光的音效本体实测 1.55s（到 -40dB）、
+     视觉全长 1.87s（cometDur + DRAIN）；间隔短于 2s 两串音必然叠，听着很赶。
+     2400 之后还剩约 0.85s 干净的空气 */
+  const GAP = { summon: 1200, fire: 1500, comet: 2400, burst: 1400, regroup: 1200, snow: 1100 };
+
 
   /* ==========================================================================
      01-9 音效（纯代码合成，零音频文件）
@@ -3945,10 +3952,7 @@
   };
 
   function fireGesture(kind, now) {
-    // 流光的音效本体实测 1.55s（到 -40dB），视觉 1.87s（cometDur + DRAIN）。
-    // 所以拉长到 2400：两串音绝不重叠，中间还留约 0.85s 干净的空气，听着松一点
-    const GAP = { summon: 1200, fire: 1500, comet: 2400, burst: 1400, regroup: 1200, snow: 1100 };
-    if (now - GEST.last[kind] < GAP[kind]) return '';
+    if (now - GEST.last[kind] < GAP[kind]) return '';   // 间隔表在 01 配置区，改手感去那儿
     let ok = false;
     if (kind === 'summon')       ok = actionSummon();
     else if (kind === 'fire')    ok = actionFirework();

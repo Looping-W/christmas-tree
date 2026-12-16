@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""一把梭回归：语法 / 分区行号 / 设计红线 / vendor 完整性。
+"""一把梭回归：语法 / 分区行号 / 设计红线 / vendor / 文档常量。
 
 用法：
     python tests/check.py          # 只检查
-    python tests/check.py --fix    # 顺带把 HANDOFF 里的分区行号改成实际值
+    python tests/check.py --fix    # 顺带把 HANDOFF 里的分区行号、常量值改成实际值
 
 任一项失败都会以非零码退出，方便以后接 CI。
 """
@@ -204,6 +204,71 @@ def check_vendor():
     say("vendor", True, "%d 个文件齐全" % len(VENDOR_NEED))
 
 
+# --------------------------------------------------------- 5 文档常量一致性
+# 行号已经能自动查了，但 HANDOFF 里手抄的常量还是靠人眼——「关键常量速查」那一节
+# 已经悄悄过期过（GAP.comet 改到 2400 之后，文档还写着 1300 的旧值）。
+# 每项：(名字, 主文件取数正则, HANDOFF 取数正则)，两边都只取第一个匹配。
+CONST_PAIRS = [
+    ("VOL",       r"const VOL\s*=\s*([\d.]+)", r"VOL ([\d.]+)"),
+    ("starFall",  r"starFall:\s*([\d.]+)",     r"starFall ([\d.]+)"),
+    ("cometDur",  r"cometDur:\s*([\d.]+)",     r"cometDur ([\d.]+)"),
+    ("burstOut",  r"burstOut:\s*([\d.]+)",     r"burstOut ([\d.]+)"),
+    ("GAP.comet", r"comet:\s*(\d+)",           r"comet (\d+)"),
+]
+
+
+def _first(text, pattern):
+    m = re.search(pattern, text)
+    return m.group(1) if m else None
+
+
+def check_constants(fix):
+    main = io.open(MAIN, encoding="utf-8").read()
+    doc = io.open(DOC, encoding="utf-8").read()
+    bad, missing = [], []
+
+    for name, cre, dre in CONST_PAIRS:
+        cv, dv = _first(main, cre), _first(doc, dre)
+        if cv is None:
+            missing.append(name + "（主文件里没找到）")
+        elif dv is None:
+            missing.append(name + "（HANDOFF 里没找到）")
+        elif float(cv) != float(dv):
+            bad.append((name, dv, cv))
+
+    # hero 粒子数单独处理：代码里移动分支写在桌面分支前面，
+    # 直接按出现顺序配对会得到 9900/18500 这种反的结论，所以只比"是不是同一对数"
+    ch = re.findall(r"hero:\s*(\d+)", main)
+    dm = re.search(r"hero (\d+)/(\d+)", doc)
+    if not dm:
+        missing.append("hero（HANDOFF 里没找到）")
+    elif sorted(ch) != sorted(dm.groups()):
+        bad.append(("hero", "%s/%s" % dm.groups(), "/".join(ch)))
+
+    if not bad and not missing:
+        return say("常量", True, "%d 项与 HANDOFF 一致" % (len(CONST_PAIRS) + 1))
+
+    if fix and bad:
+        new = doc
+        for name, _dv, cv in bad:
+            for cname, _cre, dre in CONST_PAIRS:
+                if cname == name:   # hero 是多值项，不在表里，留给人工
+                    new = re.sub(dre, lambda m: m.group(0).replace(m.group(1), cv, 1), new, count=1)
+                    break
+        if new != doc:
+            io.open(DOC, "w", encoding="utf-8", newline="\n").write(new)
+        left = [b for b in bad if b[0] not in [c[0] for c in CONST_PAIRS]]
+        if not left and not missing:
+            return say("常量", True, "已修正 %d 处并写回 HANDOFF" % len(bad))
+        bad = left
+
+    for name, dv, cv in bad:
+        print("        %s：HANDOFF 写 %s，代码是 %s" % (name, dv, cv))
+    for name in missing:
+        print("        " + name)
+    say("常量", False, "%d 处不一致（加 --fix 自动改单值项）" % (len(bad) + len(missing)))
+
+
 def main():
     fix = "--fix" in sys.argv
     print("项目：%s\n" % ROOT)
@@ -211,6 +276,7 @@ def main():
     check_sections(fix)
     check_redlines()
     check_vendor()
+    check_constants(fix)
     print()
     if fails:
         print("失败 %d 项：%s" % (len(fails), "、".join(fails)))

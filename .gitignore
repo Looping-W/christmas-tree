@@ -1,4 +1,4 @@
-# 构建产物（tests/ 里两条命令就能重建）
+# 构建产物（tests/ 里能重建）
 build/
 
 # Python
@@ -14,3 +14,6 @@ __pycache__/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# 本地文档文件
+docs/

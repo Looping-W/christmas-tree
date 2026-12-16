@@ -505,10 +505,10 @@
   // hero 数量与 v1 的树体 + 彩灯一致（桌面 17000 + 1500，移动 9000 + 900），保证树的通透感
   const QUALITY = IS_MOBILE
     ? { hero: 9900, snow: 600, ring: 500, dust: 200, burst: 400, ground: 800,
-        maxDPR: 1.6, composerDPR: 1.25, scale: 26,
+        maxDPR: 1.6, composerDPR: 1.25, scale: 26, auroraOct: 2,
         bloom: { strength: 0.36, radius: 0.45, threshold: 0.70 } }
     : { hero: 18500, snow: 1400, ring: 1000, dust: 400, burst: 800, ground: 1400,
-        maxDPR: 1.75, composerDPR: 1.5, scale: 24,
+        maxDPR: 1.75, composerDPR: 1.5, scale: 24, auroraOct: 3,
         bloom: { strength: 0.62, radius: 0.48, threshold: 0.60 } };
 
   // 彩灯粒子占比：桌面 1500 / 18500，移动 900 / 9900
@@ -564,6 +564,21 @@
      视觉全长 1.87s（cometDur + DRAIN）；间隔短于 2s 两串音必然叠，听着很赶。
      2400 之后还剩约 0.85s 干净的空气 */
   const GAP = { summon: 1200, fire: 1500, comet: 2400, burst: 1400, regroup: 1200, snow: 1100 };
+
+  /* 极光：只属于"成树之后"的画面。
+     成树前（含汇聚全程）恒为 0，首屏一个像素都不动；enterTree 之后缓入，
+     重播时跟着树一起退掉。亮度压在 bloom 阈值以下，只做氛围，不抢树和彩灯。
+     颜色刻意往蓝青偏：树身自带祖母绿（0x12b072）和青色高光（0x2ef0c2），
+     再用偏绿的极光，树身会糊进背景里。 */
+  const AURORA = {
+    fadeIn:  3.2,       // 成树后缓入时长（秒）
+    fadeOut: 1.15,      // 重播退场时长（秒），与 CONFIG.resetDur 对齐
+    gain:    0.30,      // 亮度峰值
+    treeDim: 0.30,      // 树身正后方保留多少（0 = 全黑，1 = 不压）
+    backZ:   -50,       // 背板所在的 z：足够远，视差自然比树小
+    colLow:  0x35b6e6,  // 幕底：偏蓝的青
+    colHigh: 0x8f6bff   // 幕顶：很淡的紫
+  };
 
 
   /* ==========================================================================
@@ -1411,6 +1426,96 @@
     }
   `;
 
+  /* 极光背板的着色器（网格在 07-4b）。
+     结构按真实极光来：幕底清晰、向上拖尾、竖向光柱、缓慢褶皱；
+     不做大块柔光和彩虹色，那是最容易出"AI 味"的地方。 */
+  const AURORA_VERTEX = /* glsl */`
+    varying vec3 vWorld;
+    void main() {
+      vec4 w = modelMatrix * vec4(position, 1.0);
+      vWorld = w.xyz;
+      gl_Position = projectionMatrix * viewMatrix * w;
+    }
+  `;
+
+  const AURORA_FRAGMENT = /* glsl */`
+    uniform float uTime;
+    uniform float uK;        // 整体淡入淡出 0..1（已缓动）
+    uniform float uGain;
+    uniform float uTreeDim;  // 树身正后方保留多少
+    uniform float uBaseY;
+    uniform float uTreeH;
+    uniform float uTreeR;
+    uniform vec3  uColLow;
+    uniform vec3  uColHigh;
+
+    varying vec3 vWorld;
+
+    float hash21(vec2 p) {
+      p = fract(p * vec2(123.34, 345.45));
+      p += dot(p, p + 34.345);
+      return fract(p.x * p.y);
+    }
+    float vnoise(vec2 p) {
+      vec2 i = floor(p);
+      vec2 f = fract(p);
+      vec2 u = f * f * (3.0 - 2.0 * f);
+      return mix(mix(hash21(i),                 hash21(i + vec2(1.0, 0.0)), u.x),
+                 mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x), u.y);
+    }
+    float fbm(vec2 p) {
+      float s = 0.0;
+      float a = 0.5;
+      for (int i = 0; i < AURORA_OCT; i++) {
+        s += a * vnoise(p);
+        p = p * 2.03 + vec2(17.1, 9.7);
+        a *= 0.5;
+      }
+      return s / (1.0 - exp2(-float(AURORA_OCT)));
+    }
+
+    // 一道光幕：x 横向、y 纵向（背板世界坐标）。返回 (强度, 距幕底的高度)
+    vec2 curtain(float x, float y, float t, float seed, float yBase, float amp, float fall) {
+      float edge = yBase + (fbm(vec2(x * 0.045 + seed, t * 0.020 + seed)) - 0.5) * amp;
+      float d = y - edge;
+      float reach = fall * (0.55 + 0.90 * vnoise(vec2(x * 0.30 + seed * 2.3, t * 0.05)));  // 每根光柱长短不一
+      float body = smoothstep(-1.5, 1.5, d) * exp(-max(d, 0.0) / reach);                   // 幕底清晰，向上指数拖尾
+      float fold = (fbm(vec2(x * 0.022 + seed * 1.7, y * 0.030 + t * 0.012)) - 0.5) * 7.0;
+      float ray = vnoise(vec2((x + fold) * 1.1, t * 0.30 + seed)) * 0.55
+                + vnoise(vec2((x + fold) * 2.9 + 11.0, t * 0.45)) * 0.30
+                + vnoise(vec2((x + fold) * 7.0 + 23.0, t * 0.60)) * 0.15;
+      ray = smoothstep(0.22, 0.80, ray);                                                   // 竖向光柱，三档频率叠在一起
+      float clump = smoothstep(0.20, 0.80, fbm(vec2(x * 0.028 + seed * 3.1, t * 0.016)));   // 明暗成团，不做一条匀光带
+      return vec2(body * (0.25 + 0.75 * ray) * (0.35 + 0.65 * clump), d);
+    }
+
+    void main() {
+      if (uK <= 0.001) discard;
+
+      float x = vWorld.x;
+      float y = vWorld.y;
+      float t = uTime;
+
+      vec2 c1 = curtain(x, y, t, 0.0, -8.0, 13.0, 13.0);                          // 主幕
+      vec2 c2 = curtain(x * 0.85 + 37.0, y, t * 0.8 + 5.0, 3.7, 6.0, 18.0, 7.0);  // 远一层、更淡，幕底起伏更大，不跟主幕平行
+
+      vec3 col = mix(uColLow, uColHigh, smoothstep(0.0, 1.0, c1.y / 13.0)) * c1.x
+               + mix(uColLow, uColHigh, smoothstep(0.0, 1.0, c2.y / 9.0)) * c2.x * 0.42;
+
+      // 树身正后方压暗：把当前像素沿视线投回 z=0 平面，看它是否落在树锥轮廓里
+      vec3 cam = cameraPosition;
+      vec3 p0 = cam + (vWorld - cam) * (cam.z / (cam.z - vWorld.z));
+      float hh = clamp((p0.y - uBaseY) / uTreeH, 0.0, 1.0);
+      float halfW = uTreeR * (1.0 - hh);
+      float inside = (1.0 - smoothstep(halfW * 0.70, halfW * 1.30 + 0.45, abs(p0.x)))
+                   * smoothstep(uBaseY - 1.4, uBaseY - 0.3, p0.y)
+                   * (1.0 - smoothstep(uBaseY + uTreeH - 0.2, uBaseY + uTreeH + 1.3, p0.y));
+      float mask = mix(1.0, uTreeDim, inside);
+
+      gl_FragColor = vec4(col * (uGain * uK * mask), 1.0);
+    }
+  `;
+
   const allMaterials = [];
 
   function makeMaterial(vertexShader, uniforms, opacity) {
@@ -1940,6 +2045,36 @@
   nebula.position.set(-2, 3.5, -22);
   nebula.scale.set(46, 40, 1);
   scene.add(nebula);
+
+  /* ---------- 07-4b 极光背板（成树前 visible 恒为 false，一个像素都不画） ---------- */
+  const auroraMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime:    { value: 0 },
+      uK:       { value: 0 },
+      uGain:    { value: AURORA.gain },
+      uTreeDim: { value: AURORA.treeDim },
+      uColLow:  { value: new THREE.Color(AURORA.colLow) },
+      uColHigh: { value: new THREE.Color(AURORA.colHigh) },
+      uBaseY:   { value: CONFIG.baseY },
+      uTreeH:   { value: CONFIG.treeHeight },
+      uTreeR:   { value: CONFIG.treeRadius }
+    },
+    defines: { AURORA_OCT: QUALITY.auroraOct },
+    vertexShader: AURORA_VERTEX,
+    fragmentShader: AURORA_FRAGMENT,
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    blending: THREE.AdditiveBlending
+  });
+  const auroraObj = new THREE.Mesh(new THREE.PlaneGeometry(300, 160), auroraMat);
+  auroraObj.position.set(0, 10, AURORA.backZ);
+  auroraObj.visible = false;
+  scene.add(auroraObj);
+
+  // 极光淡入淡出：成树前恒为 0；enterTree 打开，startReset / 回星海时关闭并归零
+  let auroraK = 0;
+  let auroraOn = false;
 
   /* ---------- 07-5 雪花（仅 TREE 阶段） ---------- */
   const snow = (function () {
@@ -2755,6 +2890,8 @@
     burstMix = 0;
     comet.clear();
     rocket.clear();
+    auroraOn = false;
+    auroraK = 0;
     SFX.standby(true);
     setHint(phase);
   }
@@ -2827,6 +2964,7 @@
     heroUniforms.uTreeMix.value = 1;
     treeRot = hero.rotation.y;
     nebula.material.opacity = 0.34;                     // 背景星云只给成树后的画面用
+    auroraOn = true;                                    // 极光从这一刻才开始缓入（汇聚阶段全程为 0）
     starPos.copy(STAR_HOME);
     starOp = 1;
     starScale = 1;
@@ -2864,6 +3002,7 @@
     resetHaloFrom  = haloMatBig.opacity;
     resetWarmFrom  = haloMatWarm.opacity;
     resetNebFrom   = nebula.material.opacity;
+    auroraOn = false;                                   // 极光跟着树一起退场
     SFX.standby(false);
     SFX.reset();
     setHint(phase);
@@ -2947,6 +3086,8 @@
     haloMatBig.opacity = 0;
     haloMatWarm.opacity = 0;
     nebula.material.opacity = 0;
+    auroraOn = false;
+    auroraK = 0;                                        // 回到星海：极光彻底归零，不留残影
     comet.clear();
     rocket.clear();
     SFX.standby(true);
@@ -3591,6 +3732,14 @@
     snowOp += (snowTarget - snowOp) * Math.min(1, dt * 1.8);
     snow.material.uniforms.uOpacity.value = snowOp;
     if (snowOp > 0.01) snow.update(time);
+
+    // 极光：成树后缓入，重播时退掉；成树前 auroraK 恒为 0，背板不参与渲染
+    if (auroraOn) auroraK = Math.min(1, auroraK + dt / AURORA.fadeIn);
+    else if (auroraK > 0) auroraK = Math.max(0, auroraK - dt / AURORA.fadeOut);
+    const auroraE = auroraK * auroraK * (3 - 2 * auroraK);
+    auroraMat.uniforms.uK.value = auroraE;
+    auroraMat.uniforms.uTime.value = time;
+    auroraObj.visible = auroraE > 0.001;
 
     // 烟花火箭 + 烟花 + 金色流光（流光贴着旋转的树走；火箭不跟树转，否则落点会偏）
     rocket.update(dt);

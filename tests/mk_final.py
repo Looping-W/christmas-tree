@@ -71,6 +71,13 @@ DEBUG = u'''
       reset: function () { startReset(); return phase; },
       phase: function () { return phase; },
       snow: function () { return snowForce; },
+      aurora: function () { return [auroraK, auroraObj.visible, auroraMat.uniforms.uK.value]; },
+      auroraSet: function (k) { auroraK = k; auroraOn = k > 0; return auroraK; },   // 截图用：直接定格在某个淡入进度
+      programs: function () {
+        return renderer.info.programs.map(function (p) {
+          return [p.name, p.diagnostics ? String(p.diagnostics.programLog || '').slice(0, 400) : 'ok'];
+        });
+      },
       prog: function (k) { setProg(k); },
       live: function (n) { return gestureLive(n); },
       classify: function (lm) { return classifyHand(lm); },

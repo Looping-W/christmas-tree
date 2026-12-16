@@ -1,6 +1,10 @@
 # -*- coding: utf-8 -*-
 """一把梭回归：语法 / 分区行号 / 设计红线 / vendor / 文档常量。
 
+前四项只看代码本身，clone 下来就能跑。
+后两项（分区行号、文档常量）比对的是本地 `docs/HANDOFF.md` 与代码是否一致——
+那份文档不进仓库，所以没有它的时候这两项自动 SKIP，不算失败。
+
 用法：
     python tests/check.py          # 只检查
     python tests/check.py --fix    # 顺带把 HANDOFF 里的分区行号、常量值改成实际值
@@ -44,6 +48,11 @@ def say(step, ok, detail):
     print("[%s] %-8s %s" % (mark, step, detail))
     if not ok:
         fails.append(step)
+
+
+def skip(step, why):
+    """文档不进仓库，clone 下来的人没有 HANDOFF，靠文档的两项要能优雅跳过。"""
+    print("[SKIP] %-8s %s" % (step, why))
 
 
 def find_node():
@@ -123,6 +132,8 @@ def scan_sections():
 
 
 def check_sections(fix):
+    if not os.path.isfile(DOC):
+        return skip("分区行号", "没有 docs/HANDOFF.md（该文档不进仓库），跳过")
     secs = scan_sections()
     if not secs:
         return say("分区行号", False, "主文件里没扫到分区标题")
@@ -223,6 +234,8 @@ def _first(text, pattern):
 
 
 def check_constants(fix):
+    if not os.path.isfile(DOC):
+        return skip("文档常量", "没有 docs/HANDOFF.md（该文档不进仓库），跳过")
     main = io.open(MAIN, encoding="utf-8").read()
     doc = io.open(DOC, encoding="utf-8").read()
     bad, missing = [], []
@@ -246,7 +259,7 @@ def check_constants(fix):
         bad.append(("hero", "%s/%s" % dm.groups(), "/".join(ch)))
 
     if not bad and not missing:
-        return say("常量", True, "%d 项与 HANDOFF 一致" % (len(CONST_PAIRS) + 1))
+        return say("文档常量", True, "%d 项与 HANDOFF 一致" % (len(CONST_PAIRS) + 1))
 
     if fix and bad:
         new = doc
@@ -259,14 +272,14 @@ def check_constants(fix):
             io.open(DOC, "w", encoding="utf-8", newline="\n").write(new)
         left = [b for b in bad if b[0] not in [c[0] for c in CONST_PAIRS]]
         if not left and not missing:
-            return say("常量", True, "已修正 %d 处并写回 HANDOFF" % len(bad))
+            return say("文档常量", True, "已修正 %d 处并写回 HANDOFF" % len(bad))
         bad = left
 
     for name, dv, cv in bad:
         print("        %s：HANDOFF 写 %s，代码是 %s" % (name, dv, cv))
     for name in missing:
         print("        " + name)
-    say("常量", False, "%d 处不一致（加 --fix 自动改单值项）" % (len(bad) + len(missing)))
+    say("文档常量", False, "%d 处不一致（加 --fix 自动改单值项）" % (len(bad) + len(missing)))
 
 
 def main():

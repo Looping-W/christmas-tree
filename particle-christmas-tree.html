@@ -6,6 +6,21 @@
 <meta name="theme-color" content="#04060f" />
 <title>粒子圣诞树 · 元素炸开 → 汇聚成树</title>
 
+<!-- 分享预览：链接被粘贴到微信 / 飞书 / iMessage 时，客户端会读下面这几行渲染成卡片。
+     og:image 必须是公网绝对地址（相对路径抓不到），图存在仓库 assets/ 下。
+     直接发 .html 文件时这些标签不起任何作用，只有发链接才有用 -->
+<meta name="description" content="单文件 Three.js 粒子圣诞树：星海待机、星星坠落、螺旋卷星成树，摄像头手势点亮烟花。打开即看，无需安装。" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 3l3.7 8.2 8.9.9-6.7 5.9 1.9 8.8L16 22.2 8.2 26.8l1.9-8.8L3.4 12l8.9-.9z' fill='%23f5dfa0'/%3E%3C/svg%3E" />
+<meta property="og:type" content="website" />
+<meta property="og:title" content="粒子圣诞树" />
+<meta property="og:description" content="星海 → 坠落 → 卷星成树，摄像头手势点亮烟花。" />
+<meta property="og:url" content="https://looping-w.github.io/christmas-tree/particle-christmas-tree.html" />
+<meta property="og:image" content="https://looping-w.github.io/christmas-tree/assets/preview.jpg" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:image" content="https://looping-w.github.io/christmas-tree/assets/preview.jpg" />
+
 <!--
   ============================================================================
   粒子圣诞树 · 星海待机 → 星星坠落弹跳 → 螺旋卷星成树 → 手势交互（烟花 / 流光 / 星尘 / 飘雪）
@@ -13,8 +28,8 @@
   【运行说明】
   1. 浏览器（Chrome / Edge / Safari / Firefox 最新版）直接打开本文件即可，
      不需要本地服务器，不依赖本地图片 / 模型 / 字体。
-  2. 需要联网：Three.js 与后期模块通过 jsDelivr CDN 以 ESM 加载；
-     CDN 不通时页面会给出提示而不是白屏。
+  2. 需要联网：Three.js 与后期模块通过 jsDelivr CDN 以 ESM 加载。
+     CDN 不通 / 设备不支持 WebGL 时，都会把原因写在加载页上，而不是白屏或卡住不动。
   3. 交互流程（状态机）：
        STANDBY   开场即一片缓慢旋转的星海：低密度银白粒子铺满视野（含一条倾斜银河带），
                  底部一条银白粒子带，画面上方悬浮一颗小星星作视觉锚点，提示"点击点亮"。
@@ -86,6 +101,31 @@
   @keyframes hintPulse {
     0%, 100% { opacity: 0.55; letter-spacing: 0.20em; }
     50%      { opacity: 1.00; letter-spacing: 0.24em; }
+  }
+
+  /* 系统级提示（渲染中断 / 已恢复）：跟手势 hint 分家——hint 在底部会脉冲，
+     这条只在真出事时出现，不参与交互提示的语言。桌面放顶部居中，
+     窄屏顶部被手势小窗和右上控制列占满，改到底部居中压在手势提示之上 */
+  .sysnote {
+    position: fixed;
+    top: calc(16px + env(safe-area-inset-top, 0px));
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 7;
+    font-size: 12px;
+    line-height: 1.5;
+    letter-spacing: 0.22em;
+    color: rgba(196, 226, 255, 0.74);
+    text-align: center;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.4s ease;
+  }
+  .sysnote.show { opacity: 1; }
+
+  @media (max-width: 720px) {
+    .sysnote { top: auto; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
   }
 
   /* 右上角控制列：上两行常驻设置（音效 / 音乐），下两行阶段动作（飘雪 / 重播）
@@ -410,6 +450,7 @@
   </div>
 
   <div id="hint" class="hint"><span class="txt" id="hintTxt"></span></div>
+  <div id="sysNote" class="sysnote" role="status" aria-live="polite"></div>
 
   <div id="legend" class="legend">
     <div class="row" data-ph="STANDBY"><span class="g"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M196,88a27.86,27.86,0,0,0-13.35,3.39A28,28,0,0,0,144,74.7V44a28,28,0,0,0-56,0v80l-3.82-6.13A28,28,0,0,0,35.73,146l4.67,8.23C74.81,214.89,89.05,240,136,240a88.1,88.1,0,0,0,88-88V116A28,28,0,0,0,196,88Zm12,64a72.08,72.08,0,0,1-72,72c-37.63,0-47.84-18-81.68-77.68l-4.69-8.27,0-.05A12,12,0,0,1,54,121.61a11.88,11.88,0,0,1,6-1.6,12,12,0,0,1,10.41,6,1.76,1.76,0,0,0,.14.23l18.67,30A8,8,0,0,0,104,152V44a12,12,0,0,1,24,0v68a8,8,0,0,0,16,0V100a12,12,0,0,1,24,0v20a8,8,0,0,0,16,0v-4a12,12,0,0,1,24,0Z"/></svg>单指</span><span>点亮 · 汇聚成树</span></div>
@@ -422,9 +463,10 @@
   <div class="loader" id="loader">正在点亮这棵树 …</div>
 
   <script>
-    window.__treeBooted = false;
+    window.__treeBooted = false;   // 渲染器真正建成的标志（不是"import 成功"）
+    window.__bootFailed = false;   // 已经给出人话错误（如不支持 WebGL），别再被网络文案覆盖
     setTimeout(function () {
-      if (window.__treeBooted) return;
+      if (window.__treeBooted || window.__bootFailed) return;
       var el = document.getElementById('loader');
       if (el) el.textContent = 'Three.js 加载失败 · 请检查网络（需要访问 fastly.jsdelivr.net）';
     }, 8000);
@@ -446,7 +488,8 @@
   import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
   import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
-  window.__treeBooted = true;
+  // 这里不置 __treeBooted：import 成功只说明脚本下载齐了。
+  // 真正能不能显示要看 02 区 WebGLRenderer 是否建得出来（建不出来走 bootFail）
 
   /* ==========================================================================
      01 配置与画质档位
@@ -1047,16 +1090,66 @@
   const snowRow   = document.getElementById('snowRow');
   const replayRow = document.getElementById('replayRow');
 
-  const renderer = new THREE.WebGLRenderer({
-    antialias: false,
-    alpha: false,
-    powerPreference: 'high-performance'
-  });
+  /* 系统提示条：渲染中断这类"不是交互提示、是真实故障"的消息走这里 */
+  const sysNoteEl = document.getElementById('sysNote');
+  let sysNoteTimer = 0;
+  function sysNote(text, hold) {
+    if (!sysNoteEl) return;
+    clearTimeout(sysNoteTimer);
+    sysNoteEl.textContent = text || '';
+    sysNoteEl.classList.toggle('show', !!text);
+    if (text && hold) sysNoteTimer = setTimeout(() => sysNote(''), hold);
+  }
+
+  /* 渲染失败的人话兜底：正常路径永远不会走到这里。
+     以前 __treeBooted 在 import 之后就置 true，于是不支持 WebGL 的设备上
+     8 秒兜底不触发，loader 永远停在"正在点亮这棵树 …"，用户以为是在加载 */
+  function bootFail(msg) {
+    const el = document.getElementById('loader');
+    if (el) { el.classList.remove('hidden'); el.textContent = msg; }
+    const camBox = document.getElementById('cam');
+    if (camBox) camBox.style.display = 'none';   // 此时手势注定用不了，别让人去点
+    window.__bootFailed = true;
+  }
+
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({
+      antialias: false,
+      alpha: false,
+      powerPreference: 'high-performance'
+    });
+  } catch (err) {
+    bootFail('这台设备的浏览器不支持 WebGL · 换 Chrome / Edge / Safari 打开试试');
+    throw err;   // 停下后续初始化，否则每一步都会连环报错
+  }
+  window.__treeBooted = true;   // 到这一步才算真的能显示
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, QUALITY.maxDPR));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   stageEl.appendChild(renderer.domElement);
+
+  /* 上下文丢失（切后台太久 / 休眠唤醒 / 显存吃紧）：不给提示，画面就是黑着不动，
+     用户只会以为卡死。重建由 Three.js 自己做，这里只负责把状态说出来。
+     500ms 延迟是为了滤掉切标签页那种一闪就回来的抖动 */
+  let ctxLost = false;
+  let ctxHold = 0;
+  renderer.domElement.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();          // 不阻止默认行为，浏览器就永远不会尝试恢复
+    ctxLost = true;
+    clearTimeout(ctxHold);
+    ctxHold = setTimeout(() => {
+      if (!ctxLost) return;
+      sysNote('渲染中断，正在恢复 …', 0);
+      setTimeout(() => { if (ctxLost) sysNote('渲染已停止 · 刷新页面可恢复', 9000); }, 5000);
+    }, 500);
+  });
+  renderer.domElement.addEventListener('webglcontextrestored', () => {
+    ctxLost = false;
+    clearTimeout(ctxHold);
+    sysNote('已恢复', 1600);
+  });
 
   const scene = new THREE.Scene();
 

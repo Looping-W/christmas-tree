@@ -188,6 +188,21 @@ marker = "  animate();\n"
 assert marker in s
 s = s.replace(marker, DEBUG + marker, 1)
 
+# ?nogl=1 的注入必须发生在 WebGLRenderer 构造之前，DEBUG 块（在 animate 之前）已经太晚了
+NOGL = u'''  /* ---- DEBUG ONLY（仅测试副本）：?nogl=1 伪装成不支持 WebGL 的设备 ---- */
+  if (new URLSearchParams(location.search).get('nogl')) {
+    var __realGetContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type) {
+      if (/^(webgl2?|experimental-webgl)$/.test(type)) return null;
+      return __realGetContext.apply(this, arguments);
+    };
+  }
+
+'''
+nogl_marker = "  let renderer;\n  try {\n"
+assert nogl_marker in s
+s = s.replace(nogl_marker, NOGL + nogl_marker, 1)
+
 io.open(OUT, "w", encoding="utf-8", newline="\n").write(s)
 print("wrote", OUT)
 

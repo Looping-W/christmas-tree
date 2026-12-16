@@ -577,7 +577,10 @@
     treeDim: 0.30,      // 树身正后方保留多少（0 = 全黑，1 = 不压）
     backZ:   -50,       // 背板所在的 z：足够远，视差自然比树小
     colLow:  0x35b6e6,  // 幕底：偏蓝的青
-    colHigh: 0x8f6bff   // 幕顶：很淡的紫
+    colHigh: 0x8f6bff,  // 幕顶：很淡的紫
+    // 第二片更近的光带：光柱更粗、离得近，鼠标视差时和远景错开，给出纵深
+    near: { z: -28, yBase: 2, amp: 10, fall: 6, rayFreq: 0.6, gain: 0.14, colShift: 0.25 },
+    groundTint: 0.30    // 底部银白粒子带染上多少极光色（雪面反光）
   };
 
 
@@ -1297,6 +1300,8 @@
   const FRAGMENT_SHADER = /* glsl */`
     uniform sampler2D uMap;
     uniform float uOpacity;
+    uniform vec3  uTint;      // 环境染色：只有底部粒子带会传值，其余材质恒为 0
+    uniform float uTintAmt;
 
     varying vec3  vColor;
     varying float vGlow;
@@ -1304,7 +1309,10 @@
     void main() {
       float a = texture2D(uMap, gl_PointCoord).a;
       if (a < 0.004) discard;
-      gl_FragColor = vec4(vColor * uOpacity * min(vGlow, 1.7), a);
+      float k = uOpacity * min(vGlow, 1.7);
+      float lum = max(vColor.r, max(vColor.g, vColor.b));
+      vec3 c = mix(vColor, uTint * (0.30 + 0.70 * lum), uTintAmt);   // 染色只换色相，保留每颗粒子自己的明暗
+      gl_FragColor = vec4(c * k, a);
     }
   `;
 
@@ -1448,6 +1456,14 @@
     uniform float uTreeR;
     uniform vec3  uColLow;
     uniform vec3  uColHigh;
+    // 这一层自己的形态参数（远景背板和近层光带共用同一份着色器）
+    uniform float uSeed;
+    uniform float uYBase;     // 幕底高度
+    uniform float uAmp;       // 幕底起伏幅度
+    uniform float uFall;      // 向上拖尾长度
+    uniform float uRayFreq;   // 光柱疏密：近层更粗
+    uniform float uSecond;    // 远一层那道光幕的权重（0 = 这一层只画一道）
+    uniform float uColShift;  // 整体往紫偏多少
 
     varying vec3 vWorld;
 
@@ -1481,9 +1497,9 @@
       float reach = fall * (0.55 + 0.90 * vnoise(vec2(x * 0.30 + seed * 2.3, t * 0.05)));  // 每根光柱长短不一
       float body = smoothstep(-1.5, 1.5, d) * exp(-max(d, 0.0) / reach);                   // 幕底清晰，向上指数拖尾
       float fold = (fbm(vec2(x * 0.022 + seed * 1.7, y * 0.030 + t * 0.012)) - 0.5) * 7.0;
-      float ray = vnoise(vec2((x + fold) * 1.1, t * 0.30 + seed)) * 0.55
-                + vnoise(vec2((x + fold) * 2.9 + 11.0, t * 0.45)) * 0.30
-                + vnoise(vec2((x + fold) * 7.0 + 23.0, t * 0.60)) * 0.15;
+      float ray = vnoise(vec2((x + fold) * 1.1 * uRayFreq, t * 0.30 + seed)) * 0.55
+                + vnoise(vec2((x + fold) * 2.9 * uRayFreq + 11.0, t * 0.45)) * 0.30
+                + vnoise(vec2((x + fold) * 7.0 * uRayFreq + 23.0, t * 0.60)) * 0.15;
       ray = smoothstep(0.22, 0.80, ray);                                                   // 竖向光柱，三档频率叠在一起
       float clump = smoothstep(0.20, 0.80, fbm(vec2(x * 0.028 + seed * 3.1, t * 0.016)));   // 明暗成团，不做一条匀光带
       return vec2(body * (0.25 + 0.75 * ray) * (0.35 + 0.65 * clump), d);
@@ -1496,11 +1512,15 @@
       float y = vWorld.y;
       float t = uTime;
 
-      vec2 c1 = curtain(x, y, t, 0.0, -8.0, 13.0, 13.0);                          // 主幕
-      vec2 c2 = curtain(x * 0.85 + 37.0, y, t * 0.8 + 5.0, 3.7, 6.0, 18.0, 7.0);  // 远一层、更淡，幕底起伏更大，不跟主幕平行
+      vec2 c1 = curtain(x, y, t, uSeed, uYBase, uAmp, uFall);
+      vec3 col = mix(uColLow, uColHigh,
+                     clamp(smoothstep(0.0, 1.0, c1.y / 13.0) + uColShift, 0.0, 1.0)) * c1.x;
 
-      vec3 col = mix(uColLow, uColHigh, smoothstep(0.0, 1.0, c1.y / 13.0)) * c1.x
-               + mix(uColLow, uColHigh, smoothstep(0.0, 1.0, c2.y / 9.0)) * c2.x * 0.42;
+      if (uSecond > 0.001) {   // 远一层、更淡，幕底起伏更大，不跟主幕平行
+        vec2 c2 = curtain(x * 0.85 + 37.0, y, t * 0.8 + 5.0, uSeed + 3.7,
+                          uYBase + 14.0, uAmp + 5.0, uFall * 0.54);
+        col += mix(uColLow, uColHigh, smoothstep(0.0, 1.0, c2.y / 9.0)) * c2.x * uSecond;
+      }
 
       // 树身正后方压暗：把当前像素沿视线投回 z=0 平面，看它是否落在树锥轮廓里
       vec3 cam = cameraPosition;
@@ -1527,6 +1547,8 @@
         uOpacity:    { value: opacity === undefined ? 1 : opacity },
         uTwinkle:    { value: 0.9 },
         uBlink:      { value: 2.2 },
+        uTint:       { value: new THREE.Color(0, 0, 0) },
+        uTintAmt:    { value: 0 },
         uMap:        { value: TEX.dot }
       }, uniforms || {}),
       vertexShader: vertexShader,
@@ -2037,40 +2059,55 @@
   haloWarm.scale.set(12, 12, 1);
   scene.add(haloWarm);
 
-  /* ---------- 07-4 背景星云 ---------- */
-  const nebula = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: TEX.halo, color: 0x1b4fbb, transparent: true,
-    blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0
-  }));
-  nebula.position.set(-2, 3.5, -22);
-  nebula.scale.set(46, 40, 1);
-  scene.add(nebula);
+  /* ---------- 07-4 极光（成树前 visible 恒为 false，一个像素都不画） ----------
+     两层网格共用一份着色器：远景背板负责主幕 + 一道更淡的远幕；
+     近层光带光柱更粗、离得近，鼠标视差时和远景错开，给出纵深。 */
+  function makeAuroraLayer(o) {
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime:     { value: 0 },
+        uK:        { value: 0 },
+        uGain:     { value: o.gain },
+        uTreeDim:  { value: AURORA.treeDim },
+        uColLow:   { value: new THREE.Color(AURORA.colLow) },
+        uColHigh:  { value: new THREE.Color(AURORA.colHigh) },
+        uBaseY:    { value: CONFIG.baseY },
+        uTreeH:    { value: CONFIG.treeHeight },
+        uTreeR:    { value: CONFIG.treeRadius },
+        uSeed:     { value: o.seed },
+        uYBase:    { value: o.yBase },
+        uAmp:      { value: o.amp },
+        uFall:     { value: o.fall },
+        uRayFreq:  { value: o.rayFreq === undefined ? 1 : o.rayFreq },
+        uSecond:   { value: o.second === undefined ? 0 : o.second },
+        uColShift: { value: o.colShift === undefined ? 0 : o.colShift }
+      },
+      defines: { AURORA_OCT: QUALITY.auroraOct },
+      vertexShader: AURORA_VERTEX,
+      fragmentShader: AURORA_FRAGMENT,
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.AdditiveBlending
+    });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(o.w, o.h), mat);
+    mesh.position.set(0, o.y, o.z);
+    mesh.visible = false;
+    scene.add(mesh);
+    return { mesh: mesh, material: mat };
+  }
 
-  /* ---------- 07-4b 极光背板（成树前 visible 恒为 false，一个像素都不画） ---------- */
-  const auroraMat = new THREE.ShaderMaterial({
-    uniforms: {
-      uTime:    { value: 0 },
-      uK:       { value: 0 },
-      uGain:    { value: AURORA.gain },
-      uTreeDim: { value: AURORA.treeDim },
-      uColLow:  { value: new THREE.Color(AURORA.colLow) },
-      uColHigh: { value: new THREE.Color(AURORA.colHigh) },
-      uBaseY:   { value: CONFIG.baseY },
-      uTreeH:   { value: CONFIG.treeHeight },
-      uTreeR:   { value: CONFIG.treeRadius }
-    },
-    defines: { AURORA_OCT: QUALITY.auroraOct },
-    vertexShader: AURORA_VERTEX,
-    fragmentShader: AURORA_FRAGMENT,
-    transparent: true,
-    depthWrite: false,
-    depthTest: true,
-    blending: THREE.AdditiveBlending
+  const auroraFar = makeAuroraLayer({
+    gain: AURORA.gain, seed: 0, yBase: -8, amp: 13, fall: 13, second: 0.42,
+    z: AURORA.backZ, y: 10, w: 300, h: 160
   });
-  const auroraObj = new THREE.Mesh(new THREE.PlaneGeometry(300, 160), auroraMat);
-  auroraObj.position.set(0, 10, AURORA.backZ);
-  auroraObj.visible = false;
-  scene.add(auroraObj);
+  const auroraNear = makeAuroraLayer({
+    gain: AURORA.near.gain, seed: 7.3,
+    yBase: AURORA.near.yBase, amp: AURORA.near.amp, fall: AURORA.near.fall,
+    rayFreq: AURORA.near.rayFreq, colShift: AURORA.near.colShift,
+    z: AURORA.near.z, y: 5, w: 160, h: 80
+  });
+  const auroraLayers = [auroraFar, auroraNear];
 
   // 极光淡入淡出：成树前恒为 0；enterTree 打开，startReset / 回星海时关闭并归零
   let auroraK = 0;
@@ -2186,7 +2223,8 @@
         d.twk[i]   = 0.35 + Math.random() * 0.5;
         sway[i]    = 0.05 + Math.random() * 0.14;
       }
-    }, makeMaterial(SIMPLE_VERTEX, { uTwinkle: { value: 0.8 }, uBlink: { value: 1.0 } }, 0.85));
+    }, makeMaterial(SIMPLE_VERTEX, { uTwinkle: { value: 0.8 }, uBlink: { value: 1.0 },
+                                     uTint: { value: new THREE.Color(AURORA.colLow) }, uTintAmt: { value: 0 } }, 0.85));
     scene.add(sys.object);
 
     const attr = sys.geometry.getAttribute('position');
@@ -2785,7 +2823,7 @@
   const REGROUP_T = CONFIG.regroupDur;
   // 重播起点的"外观状态"（从炸开悬浮重播时它们是灭的，需要平滑带回来）
   let resetLightFrom = 1, resetMixFrom = 1, resetStarFrom = 1;
-  let resetRingFrom = 0.85, resetHaloFrom = 0.22, resetWarmFrom = 0.18, resetNebFrom = 0.34;
+  let resetRingFrom = 0.85, resetHaloFrom = 0.22, resetWarmFrom = 0.18;
 
   function pulseBloom(v, attackSec) {
     bloomTarget = Math.max(bloomTarget, v);
@@ -2963,7 +3001,6 @@
     heroUniforms.uLight.value = 1;
     heroUniforms.uTreeMix.value = 1;
     treeRot = hero.rotation.y;
-    nebula.material.opacity = 0.34;                     // 背景星云只给成树后的画面用
     auroraOn = true;                                    // 极光从这一刻才开始缓入（汇聚阶段全程为 0）
     starPos.copy(STAR_HOME);
     starOp = 1;
@@ -3001,7 +3038,6 @@
     resetRingFrom  = ringSys.material.uniforms.uOpacity.value;
     resetHaloFrom  = haloMatBig.opacity;
     resetWarmFrom  = haloMatWarm.opacity;
-    resetNebFrom   = nebula.material.opacity;
     auroraOn = false;                                   // 极光跟着树一起退场
     SFX.standby(false);
     SFX.reset();
@@ -3085,7 +3121,6 @@
     ringSys.material.uniforms.uOpacity.value = 0;
     haloMatBig.opacity = 0;
     haloMatWarm.opacity = 0;
-    nebula.material.opacity = 0;
     auroraOn = false;
     auroraK = 0;                                        // 回到星海：极光彻底归零，不留残影
     comet.clear();
@@ -3361,7 +3396,6 @@
     ringSys.material.uniforms.uOpacity.value = gt * 0.85;
     haloMatBig.opacity = gt * 0.22;
     haloMatWarm.opacity = gt * 0.18;
-    nebula.material.opacity = gt * 0.34;
 
     if (t >= GATHER_T) enterTree();
   }
@@ -3428,7 +3462,7 @@
     }
     posAttr.needsUpdate = true;
 
-    // 彩灯熄灭、树顶星淡出、地面光环 / 雪地光晕 / 星云一起退掉
+    // 彩灯熄灭、树顶星淡出、地面光环 / 雪地光晕一起退掉
     const fade = clamp01(burstElapsed / 0.55);
     heroUniforms.uLight.value   = Math.max(0, 1 - burstElapsed / 0.30);
     heroUniforms.uTreeMix.value = Math.max(0, 1 - fade);
@@ -3437,7 +3471,6 @@
     ringSys.material.uniforms.uOpacity.value = k * 0.85;
     haloMatBig.opacity  = k * 0.22;
     haloMatWarm.opacity = k * 0.18;
-    nebula.material.opacity = k * 0.34;
   }
 
   /* 握拳收回：星尘从悬浮位螺旋归位（自下而上），灯带按高度重新逐段点亮 */
@@ -3470,12 +3503,11 @@
     heroUniforms.uLight.value   = hl;
     heroUniforms.uTreeMix.value = hl;
 
-    // 地面光环 / 雪地光晕 / 星云 / 树顶星：在粒子落位的后段一起浮现
+    // 地面光环 / 雪地光晕 / 树顶星：在粒子落位的后段一起浮现
     const fin = clamp01((t - (REGROUP_T - 0.75)) / 0.70);
     ringSys.material.uniforms.uOpacity.value = fin * 0.85;
     haloMatBig.opacity  = fin * 0.22;
     haloMatWarm.opacity = fin * 0.18;
-    nebula.material.opacity = fin * 0.34;
     starOp = fin;
 
     if (t >= REGROUP_T) enterTree();
@@ -3521,7 +3553,6 @@
     ringSys.material.uniforms.uOpacity.value = carry(resetRingFrom, fade * 0.85);
     haloMatBig.opacity  = carry(resetHaloFrom, fade * 0.22);
     haloMatWarm.opacity = carry(resetWarmFrom, fade * 0.18);
-    nebula.material.opacity = carry(resetNebFrom, fade * 0.34);
     bloomTarget = 0;
     bloomFlash = Math.max(0, bloomFlash - dt * 2);
 
@@ -3737,9 +3768,14 @@
     if (auroraOn) auroraK = Math.min(1, auroraK + dt / AURORA.fadeIn);
     else if (auroraK > 0) auroraK = Math.max(0, auroraK - dt / AURORA.fadeOut);
     const auroraE = auroraK * auroraK * (3 - 2 * auroraK);
-    auroraMat.uniforms.uK.value = auroraE;
-    auroraMat.uniforms.uTime.value = time;
-    auroraObj.visible = auroraE > 0.001;
+    auroraLayers[0].material.uniforms.uK.value = auroraE;
+    auroraLayers[0].material.uniforms.uTime.value = time;
+    auroraLayers[0].mesh.visible = auroraE > 0.001;
+    auroraLayers[1].material.uniforms.uK.value = auroraE;
+    auroraLayers[1].material.uniforms.uTime.value = time;
+    auroraLayers[1].mesh.visible = auroraE > 0.001;
+    // 雪面反光：底部银白粒子带跟着极光染一点色（成树前 auroraE 为 0，等于不染）
+    ground.material.uniforms.uTintAmt.value = auroraE * AURORA.groundTint;
 
     // 烟花火箭 + 烟花 + 金色流光（流光贴着旋转的树走；火箭不跟树转，否则落点会偏）
     rocket.update(dt);

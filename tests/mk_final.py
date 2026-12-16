@@ -71,7 +71,10 @@ DEBUG = u'''
       reset: function () { startReset(); return phase; },
       phase: function () { return phase; },
       snow: function () { return snowForce; },
-      aurora: function () { return [auroraK, auroraObj.visible, auroraMat.uniforms.uK.value]; },
+      aurora: function () {
+        return [auroraK, auroraFar.mesh.visible, auroraNear.mesh.visible,
+                ground.material.uniforms.uTintAmt.value];
+      },
       auroraSet: function (k) { auroraK = k; auroraOn = k > 0; return auroraK; },   // 截图用：直接定格在某个淡入进度
       programs: function () {
         return renderer.info.programs.map(function (p) {

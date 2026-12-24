@@ -39,7 +39,7 @@
        GATHER    小星星从上方自由落体砸进星海、弹几下，再沿树形轮廓螺旋上升；
                  被星星"扫到"的粒子绕树轴旋风卷入树位（错峰，不是一起飞）；
                  灯带随星星高度逐段点亮，最后落位树顶。
-       TREE      缓慢自转 + 轻微视差 + 点击烟花；鼠标排斥关闭。
+       TREE      点击夜空放烟花，点树顶星星引出流光，长按树体炸开，轻点收回。
      右上角「重播」可随时回到 STANDBY（树散回星海）。
   4. 粒子总数：桌面 23500 / 移动 12200（均 ≤ 限制）。移动端自动降粒子数与辉光。
 
@@ -66,7 +66,9 @@
   }
 
   #stage { position: fixed; inset: 0; }
-  #stage canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #stage canvas { display: block; width: 100%; height: 100%; touch-action: none; -webkit-touch-callout: none; }
+  button:focus-visible { outline: 2px solid #ffe6a2; outline-offset: -3px; }
+  .topbar { transition: opacity 0.6s ease; }
 
   .vignette {
     position: fixed; inset: 0; pointer-events: none;
@@ -87,7 +89,8 @@
     font-size: 12.5px;
     line-height: 1.6;
     letter-spacing: 0.20em;
-    color: rgba(196, 226, 255, 0.62);
+    color: rgba(214, 235, 255, 0.86);
+    text-shadow: 0 1px 4px #04060f;
     text-align: center;
     white-space: nowrap;
     pointer-events: none;
@@ -95,8 +98,25 @@
     transition: opacity 0.6s ease;
   }
   .hint.show { opacity: 1; }
+  #skipWish {
+    position: fixed; bottom: calc(24px + env(safe-area-inset-bottom, 0px)); left: 50%;
+    transform: translateX(-50%); background: none; border: none; color: #ffe6b8;
+    font-size: 12px; letter-spacing: .16em; cursor: pointer; padding: 10px 18px;
+  }
+  .wishing .legend, .wishing .hint { visibility: hidden; }
+  .wishing .topbar { opacity: 0; pointer-events: none; visibility: hidden; }
+  .wishing .cam.min { opacity: 0; visibility: hidden; }
+  .quiet .topbar, .quiet .cam.min, .quiet .hint {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 0.6s ease, visibility 0s 0.6s;
+  }
   .hint .txt { display: inline-block; transition: color 0.4s ease; }
   .hint.pulse .txt { animation: hintPulse 2.2s ease-in-out infinite; color: rgba(255, 224, 160, 0.92); }
+  @media (prefers-reduced-motion: reduce) {
+    .hint.pulse .txt { animation: none; }
+  }
 
   @keyframes hintPulse {
     0%, 100% { opacity: 0.55; letter-spacing: 0.20em; }
@@ -351,6 +371,12 @@
   .cam-start:hover { background: rgba(14, 26, 46, 0.94); color: rgba(234, 246, 255, 0.96); }
   .cam-start svg { width: 22px; height: 22px; opacity: 0.78; }
   .cam-start.hidden { display: none; }
+  .cam-start small { font-size: 10px; letter-spacing: 0.04em; color: #a2b7d1; }
+  .cam-stop { display: none; }
+  .cam.live:not(.min) .cam-stop {
+    display: block; position: absolute; top: 0; left: 0; padding: 6px;
+    font: inherit; font-size: 11px; border: 0; background: rgba(4, 8, 16, 0.78); color: #d6ebff; cursor: pointer;
+  }
 
   /* 收起 / 展开：不用时缩成一个 40px 的小方块 */
   .cam-min {
@@ -373,7 +399,7 @@
   .cam.min video, .cam.min canvas, .cam.min .cam-label, .cam.min .cam-start, .cam.min .cam-prog {
     opacity: 0; pointer-events: none;
   }
-  .cam.min .cam-min { display: none; }
+  .cam.min .cam-min, .cam.min .cam-start { display: none; }
   .cam.min .cam-exp { display: flex; }
 
   @media (max-width: 720px) {
@@ -387,6 +413,14 @@
     .cam-start svg { width: 18px; height: 18px; }
   }
 
+  @media (max-width: 400px) {
+    .topbar { width: min(124px, 34vw); right: 8px; }
+    .pill { gap: 4px; padding: 0 8px; }
+    .cam { width: 36vw; height: 29vw; left: 8px; }
+    .cam-start { gap: 4px; letter-spacing: 0.04em; }
+    .cam-start small { letter-spacing: 0; }
+    .hint { font-size: 12px; letter-spacing: 0.09em; }
+  }
   .loader {
     position: fixed; inset: 0; z-index: 10;
     display: flex; align-items: center; justify-content: center;
@@ -419,14 +453,14 @@
         <span class="sw" aria-hidden="true"><i></i></span>
       </button>
     </div>
-    <div class="trow hidden" id="snowRow">
+    <div class="trow hidden" id="snowRow" inert>
       <button id="snowBtn" class="pill" type="button" aria-pressed="false" title="飘雪 开 / 关">
         <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M223.77,150.09a8,8,0,0,1-5.86,9.68l-24.64,6,6.46,24.11a8,8,0,0,1-5.66,9.8A8.25,8.25,0,0,1,192,200a8,8,0,0,1-7.72-5.93l-7.72-28.8L136,141.86v46.83l21.66,21.65a8,8,0,0,1-11.32,11.32L128,203.31l-18.34,18.35a8,8,0,0,1-11.32-11.32L120,188.69V141.86L79.45,165.27l-7.72,28.8A8,8,0,0,1,64,200a8.25,8.25,0,0,1-2.08-.27,8,8,0,0,1-5.66-9.8l6.46-24.11-24.64-6a8,8,0,0,1,3.82-15.54l29.45,7.23L112,128,71.36,104.54l-29.45,7.23A7.85,7.85,0,0,1,40,112a8,8,0,0,1-1.91-15.77l24.64-6L56.27,66.07a8,8,0,0,1,15.46-4.14l7.72,28.8L120,114.14V67.31L98.34,45.66a8,8,0,0,1,11.32-11.32L128,52.69l18.34-18.35a8,8,0,0,1,11.32,11.32L136,67.31v46.83l40.55-23.41,7.72-28.8a8,8,0,0,1,15.46,4.14l-6.46,24.11,24.64,6A8,8,0,0,1,216,112a7.85,7.85,0,0,1-1.91-.23l-29.45-7.23L144,128l40.64,23.46,29.45-7.23A8,8,0,0,1,223.77,150.09Z"/></svg>
         <span class="lbl">飘雪</span>
         <span class="sw" aria-hidden="true"><i></i></span>
       </button>
     </div>
-    <div class="trow hidden" id="replayRow">
+    <div class="trow hidden" id="replayRow" inert>
       <button id="replay" class="replay" type="button">重播</button>
     </div>
     <div id="track" class="track" aria-live="polite"></div>
@@ -440,6 +474,7 @@
       <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M188,48a27.75,27.75,0,0,0-12,2.71V44a28,28,0,0,0-54.65-8.6A28,28,0,0,0,80,60v64l-3.82-6.13a28,28,0,0,0-48.6,27.82c16,33.77,28.93,57.72,43.72,72.69C86.24,233.54,103.2,240,128,240a88.1,88.1,0,0,0,88-88V76A28,28,0,0,0,188,48Zm12,104a72.08,72.08,0,0,1-72,72c-20.38,0-33.51-4.88-45.33-16.85C69.44,193.74,57.26,171,41.9,138.58a6.36,6.36,0,0,0-.3-.58,12,12,0,0,1,20.79-12,1.76,1.76,0,0,0,.14.23l18.67,30A8,8,0,0,0,96,152V60a12,12,0,0,1,24,0v60a8,8,0,0,0,16,0V44a12,12,0,0,1,24,0v76a8,8,0,0,0,16,0V76a12,12,0,0,1,24,0Z"/></svg>
       <span>开启手势</span>
     </button>
+    <button id="camStop" class="cam-stop" type="button">关闭摄像头</button>
     <button id="camMin" class="cam-min" type="button" aria-label="收起小窗" title="收起">
       <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg>
     </button>
@@ -450,6 +485,7 @@
   </div>
 
   <div id="hint" class="hint"><span class="txt" id="hintTxt"></span></div>
+  <button id="skipWish" aria-label="跳过祝福，Merry Christmas，愿你所愿，皆有星光。" hidden>跳过祝福</button>
   <div id="sysNote" class="sysnote" role="status" aria-live="polite"></div>
 
   <div id="legend" class="legend">
@@ -459,6 +495,7 @@
     <div class="row" data-ph="TREE"><span class="g"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M188,88a27.75,27.75,0,0,0-12,2.71V60a28,28,0,0,0-41.36-24.6A28,28,0,0,0,80,44v6.71A27.75,27.75,0,0,0,68,48,28,28,0,0,0,40,76v76a88,88,0,0,0,176,0V116A28,28,0,0,0,188,88Zm12,64a72,72,0,0,1-144,0V76a12,12,0,0,1,24,0v44a8,8,0,0,0,16,0V44a12,12,0,0,1,24,0v68a8,8,0,0,0,16,0V60a12,12,0,0,1,24,0v68.67A48.08,48.08,0,0,0,120,176a8,8,0,0,0,16,0,32,32,0,0,1,32-32,8,8,0,0,0,8-8V116a12,12,0,0,1,24,0Z"/></svg>张开<i class="sd">右</i></span><span>炸开成星尘</span></div>
     <div class="row" data-ph="BURST"><span class="g"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M200,80H184V64a32,32,0,0,0-56-21.13A32,32,0,0,0,72.21,60.42,32,32,0,0,0,24,88v40a104,104,0,0,0,208,0V112A32,32,0,0,0,200,80ZM152,48a16,16,0,0,1,16,16V80H136V64A16,16,0,0,1,152,48ZM88,64a16,16,0,0,1,32,0v40a16,16,0,0,1-32,0ZM40,88a16,16,0,0,1,32,0v16a16,16,0,0,1-32,0Zm176,40a88,88,0,0,1-175.92,3.75A31.93,31.93,0,0,0,80,125.13a31.93,31.93,0,0,0,44.58,3.35,32.21,32.21,0,0,0,11.8,11.44A47.88,47.88,0,0,0,120,176a8,8,0,0,0,16,0,32,32,0,0,1,32-32,8,8,0,0,0,0-16H152a16,16,0,0,1-16-16V96h64a16,16,0,0,1,16,16Z"/></svg>握拳</span><span>收回成树</span></div>
     <div class="row" data-ph="TREE,BURST"><span class="g"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M188,80a27.79,27.79,0,0,0-13.36,3.4,28,28,0,0,0-46.64-11A28,28,0,0,0,80,92v20H68a28,28,0,0,0-28,28v12a88,88,0,0,0,176,0V108A28,28,0,0,0,188,80Zm12,72a72,72,0,0,1-144,0V140a12,12,0,0,1,12-12H80v24a8,8,0,0,0,16,0V92a12,12,0,0,1,24,0v28a8,8,0,0,0,16,0V92a12,12,0,0,1,24,0v28a8,8,0,0,0,16,0V108a12,12,0,0,1,24,0Z"/></svg>捏合<i class="sd">右</i></span><span>飘雪 开 / 关</span></div>
+    <div class="row" data-ph="TREE"><span class="g">双手合十</span><span>许个愿</span></div>
   </div>
   <div class="loader" id="loader">正在点亮这棵树 …</div>
 
@@ -1326,6 +1363,7 @@
     uniform float uBreath;
     uniform float uGather;     // 汇聚已进行的时间（秒），非汇聚阶段为 0
     uniform float uLight;      // 彩灯点亮进度 0 → 1
+    uniform float uSweep;      // 星星落位后沿三条灯带向下的暖光
     uniform float uTreeMix;    // 0 元素 / 1 成树，用于让闪烁只在树阶段明显
     uniform float uSea;        // 0 元素 / 1 星海：星海阶段拉开亮星与暗星的层次
     uniform float uBurst;      // 0 成树 / 1 炸开悬浮：树粒子向银白发光的雪尘过渡
@@ -1378,6 +1416,8 @@
       cE *= mix(1.0, 0.72 + 1.25 * tier, seaF);
 
       vec3 cT = aTreeColor * lightF;
+      float sweep = aRole * (1.0 - smoothstep(0.0, 0.11, abs(aLightT - uSweep)));
+      cT += vec3(1.0, 0.57, 0.15) * sweep * 1.9;
       // 炸开悬浮：树粒子向银白统一、略微压暗 —— 像一团缓缓飘散的发光雪尘，
       // 握拳收回时再平滑还原成树色（uBurst 由 1 → 0）
       float lumT = max(cT.r, max(cT.g, cT.b));
@@ -1397,7 +1437,8 @@
 
       // 点亮瞬间"叮"一下：点变大
       if (aRole > 0.5) {
-        tw *= 1.0 + 1.8 * exp(-abs(uLight - aLightT) * 20.0);
+        tw *= 1.0 + 1.45 * exp(-abs(uLight - aLightT) * 20.0) * (1.0 - smoothstep(0.9, 1.0, uLight))
+                  + 0.72 * sweep;
       }
       tw = max(tw, 0.1);
 
@@ -1492,17 +1533,21 @@
 
     // 一道光幕：x 横向、y 纵向（背板世界坐标）。返回 (强度, 距幕底的高度)
     vec2 curtain(float x, float y, float t, float seed, float yBase, float amp, float fall) {
-      float edge = yBase + (fbm(vec2(x * 0.045 + seed, t * 0.020 + seed)) - 0.5) * amp;
+      // 长波决定弧线，短波随光幕横向漂移，越往上光丝越舒展。
+      float drift = x * 0.074 + seed + t * (0.09 + 0.014 * seed);
+      float edge = yBase + amp * (0.34 * sin(drift) + 0.15 * sin(drift * 1.89 - t * 0.23)
+                   + 0.62 * (fbm(vec2(x * 0.045 + seed, t * 0.032 + seed)) - 0.5));
       float d = y - edge;
       float reach = fall * (0.55 + 0.90 * vnoise(vec2(x * 0.30 + seed * 2.3, t * 0.05)));  // 每根光柱长短不一
-      float body = smoothstep(-1.5, 1.5, d) * exp(-max(d, 0.0) / reach);                   // 幕底清晰，向上指数拖尾
-      float fold = (fbm(vec2(x * 0.022 + seed * 1.7, y * 0.030 + t * 0.012)) - 0.5) * 7.0;
+      float body = smoothstep(-4.6, 1.8, d) * exp(-max(d, 0.0) / reach);
+      float fold = (fbm(vec2(x * 0.022 + seed * 1.7, y * 0.030 + t * 0.024)) - 0.5) * 8.0
+                 + d * (0.19 + 0.22 * sin(drift * 0.64));
       float ray = vnoise(vec2((x + fold) * 1.1 * uRayFreq, t * 0.30 + seed)) * 0.55
                 + vnoise(vec2((x + fold) * 2.9 * uRayFreq + 11.0, t * 0.45)) * 0.30
                 + vnoise(vec2((x + fold) * 7.0 * uRayFreq + 23.0, t * 0.60)) * 0.15;
       ray = smoothstep(0.22, 0.80, ray);                                                   // 竖向光柱，三档频率叠在一起
       float clump = smoothstep(0.20, 0.80, fbm(vec2(x * 0.028 + seed * 3.1, t * 0.016)));   // 明暗成团，不做一条匀光带
-      return vec2(body * (0.25 + 0.75 * ray) * (0.35 + 0.65 * clump), d);
+      return vec2(body * (0.46 + 0.54 * ray) * (0.18 + 0.82 * clump), d);
     }
 
     void main() {
@@ -1786,8 +1831,12 @@
       else if (t < 0.85) tmp.copy(cEmer).lerp(cTeal, (t - 0.50) / 0.35);
       else               tmp.copy(cTeal).lerp(cCyan, (t - 0.85) / 0.15);
 
-      tmp.multiplyScalar(0.80 + Math.random() * 0.90);
-      if (Math.random() < 0.035) tmp.lerp(cSnow, 0.75);
+      // 深处保留松绿，外层沿枝梢成簇泛起冷光。
+      const sprig = 0.5 + 0.5 * Math.cos(angle * 9 + t * 7.5 + Math.sin(32 * t + angle * 3));
+      if (shell < 0.9) tmp.lerp(cBase, 0.62);
+      else tmp.lerp(cTeal, 0.16 * sprig * sprig * (1 - t));
+      tmp.multiplyScalar((0.62 + Math.random() * 0.84) * (0.75 + sprig * 0.64));
+      if (shell > 0.9 && Math.random() < 0.034) tmp.lerp(cSnow, 0.68);
 
       treeColor[i * 3]     = tmp.r;
       treeColor[i * 3 + 1] = tmp.g;
@@ -1814,6 +1863,7 @@
   const heroUniforms = {
     uGather:  { value: 0 },
     uLight:   { value: 0 },
+    uSweep:   { value: -1 },
     uTreeMix: { value: 0 },
     uSea:     { value: 0 },
     uBurst:   { value: 0 },                // 0 成树 / 1 炸开悬浮
@@ -1884,15 +1934,15 @@
       float sweep = 0.5 + 0.5 * sin(uTime * 1.1 + vViewPos.y * 2.6 + vViewPos.x * 1.4);
 
       vec3 col = mix(uColA, uColB, clamp(ndl * 0.5 + 0.5, 0.0, 1.0));
-      col *= 0.50 + 0.34 * max(ndl, 0.0);        // 明暗过渡很弱：像发光体，只有一点点立体感
+      col *= 0.34 + 0.86 * max(ndl, 0.0);
       col += fres * vec3(1.00, 0.86, 0.50) * 0.22;
-      col += spec * vec3(1.00, 0.93, 0.74) * 0.26;
-      col += sweep * vec3(1.00, 0.80, 0.42) * 0.06;
+      col += spec * vec3(1.00, 0.93, 0.74) * 0.75;
+      col += pow(sweep, 12.0) * vec3(1.00, 0.80, 0.42) * 0.24;
 
       // 中心暖白核：从星星中心向外过渡到金色（参考图的核心亮、边缘金）
       float radial = length(vLocal.xy) / uOuter;
       float core = 1.0 - smoothstep(0.05, 0.80, radial);
-      col = mix(col, vec3(1.00, 0.93, 0.74) * 0.95, core * 0.70);
+      col = mix(col, vec3(1.00, 0.93, 0.74) * 1.25, core * 0.42);
 
       gl_FragColor = vec4(col * uGain * uOpacity, uOpacity);
     }
@@ -2098,7 +2148,7 @@
   }
 
   const auroraFar = makeAuroraLayer({
-    gain: AURORA.gain, seed: 0, yBase: -8, amp: 13, fall: 13, second: 0.42,
+    gain: AURORA.gain, seed: 0, yBase: -5, amp: 18, fall: 13, second: 0.38,
     z: AURORA.backZ, y: 10, w: 300, h: 160
   });
   const auroraNear = makeAuroraLayer({
@@ -2196,6 +2246,78 @@
     }
   }, makeMaterial(SIMPLE_VERTEX, { uTwinkle: { value: 1.0 }, uBlink: { value: 1.3 } }, 0.9));
   scene.add(dustSys.object);
+  // 在屏幕空间轻推爆点附近的远星，保留原本的星尘轨迹。
+  const dustImpact = new THREE.Vector3();
+  let impactTime = -10;
+  dustSys.material.uniforms.uImpact = { value: dustImpact };
+  dustSys.material.uniforms.uAspect = { value: camera.aspect };
+  dustSys.material.vertexShader = SIMPLE_VERTEX
+    .replace('uniform float uTime;', 'uniform float uTime; uniform vec3 uImpact; uniform float uAspect;')
+    .replace('float blink =', `
+      vec2 offset = gl_Position.xy / gl_Position.w - uImpact.xy;
+      offset.x *= uAspect;
+      float distanceToBlast = length(offset);
+      float strength = uImpact.z * exp(-distanceToBlast * distanceToBlast * 10.);
+      gl_Position.xy += gl_Position.w * (gl_Position.xy / gl_Position.w - uImpact.xy) * strength;
+      float blink =`)
+    .replace('vColor = aColor;', `
+      float sparkle = pow(max(0., sin(uTime * .55 + 47. * aPhase)), 12.);
+      vColor = aColor * (1. + strength * 2. + step(.965, aPhase) * sparkle * .7);`);
+
+  // 一次偶发流星或许愿后的三颗流星共用同一个点云，尾迹按年龄衰减。
+  const meteorCount = 3, tailCount = 96;
+  const meteorGeometry = new THREE.BufferGeometry();
+  const meteorPoints = new Float32Array(meteorCount * tailCount * 3);
+  for (let i = 0; i < meteorCount; i++) {
+    for (let j = 0; j < tailCount; j++) {
+      meteorPoints.set([j / tailCount, i, 0], (i * tailCount + j) * 3);
+    }
+  }
+  meteorGeometry.setAttribute('position', new THREE.BufferAttribute(meteorPoints, 3));
+  const meteorMaterial = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    uniforms: { age: { value: 0 }, side: { value: 1 }, pixelRatio: { value: 1 } },
+    vertexShader: `
+      uniform float age, side, pixelRatio;
+      varying float brightness;
+      void main() {
+        float tail = position.x, index = position.y;
+        float t = age - .42 * index - .31 * tail;
+        float progress = clamp(t / 1.35, 0., 1.);
+        float x = .91 - .65 * progress - index * .18;
+        float y = .86 - .53 * progress + .07 * index;
+        gl_Position = vec4(side * x, y, 0., 1.);
+        gl_PointSize = pixelRatio * (1.1 + 3.8 * pow(1. - tail, 4.));
+        brightness = (1. - tail) * smoothstep(0., .2, t) * (1. - smoothstep(.8, 1.35, t));
+      }`,
+    fragmentShader: `
+      varying float brightness;
+      void main() {
+        float r = length(gl_PointCoord - .5) * 2.;
+        gl_FragColor = vec4(.75, .88, 1., brightness * .52 * (1. - smoothstep(.2, 1., r)));
+      }`
+  });
+  const meteors = new THREE.Points(meteorGeometry, meteorMaterial);
+  meteors.frustumCulled = false;
+  meteors.visible = false;
+  scene.add(meteors);
+  let nextMeteor = 22 + Math.random() * 16, meteorStart = -10;
+  function launchMeteors(count) {
+    meteorStart = time;
+    nextMeteor = time + 26 + Math.random() * 25;
+    meteorGeometry.setDrawRange(0, count * tailCount);
+    meteorMaterial.uniforms.side.value = Math.random() < .5 ? -1 : 1;
+  }
+  function updateSky() {
+    const quietSky = !wish && (phase === PHASE.STANDBY || phase === PHASE.TREE);
+    if (quietSky && time >= nextMeteor) launchMeteors(1);
+    const age = time - meteorStart;
+    meteors.visible = quietSky && age < 2.5;
+    meteorMaterial.uniforms.age.value = age;
+    meteorMaterial.uniforms.pixelRatio.value = renderer.getPixelRatio();
+    dustSys.material.uniforms.uAspect.value = camera.aspect;
+    dustImpact.z = .48 * Math.sin(Math.PI * clamp01((time - impactTime) / 1.1));
+  }
 
   /* ---------- 07-6b 底部银白粒子带（首屏就有，汇聚前可被鼠标推开） ---------- */
   const ground = (function () {
@@ -2296,6 +2418,17 @@
     const maxLife  = new Float32Array(M);
     const baseCol  = new Float32Array(M * 3);
     const baseSize = new Float32Array(M);
+    const gravity = new Float32Array(M);
+    const drag = new Float32Array(M);
+    const ember = new Uint8Array(M);
+    const trail = new Float32Array(M);
+    const tailSteps = 7;
+    const tails = createPoints(M * tailSteps, d => {
+      d.twk.fill(0);
+    }, makeMaterial(SIMPLE_VERTEX, { uTwinkle: { value: 0 }, uBlink: { value: 0 } }, 1));
+    tails.object.visible = false;
+    scene.add(tails.object);
+    let nextShape = 0;
 
     const sys = createPoints(M, function (d) {
       posB = d.position; colB = d.color; sizeB = d.size;
@@ -2314,8 +2447,12 @@
 
     return {
       object: sys.object,
-      fire: function (origin, amount) {
-        const n = amount || (IS_MOBILE ? 120 : 220);
+      fire: function (origin) {
+        const shape = nextShape++ % 4;
+        const n = IS_MOBILE ? 120 : 220;
+        const willow = shape === 1;
+        const accent = palette[Math.floor(Math.random() * palette.length)];
+        const tilt = Math.random() * 0.9 - 0.45;
         for (let k = 0; k < n; k++) {
           const i = cursor % M;
           cursor++;
@@ -2332,19 +2469,51 @@
           velB[i * 3 + 1] = Math.cos(phi) * sp * 0.95 + 1.2;
           velB[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * sp;
 
-          tmp.copy(palette[(Math.random() * palette.length) | 0]).multiplyScalar(0.9 + Math.random() * 0.6);
+          const p = i * 3, a = k / n * Math.PI * 2;
+          const inner = k % 3 === 0;
+          const jitter = 0.94 + 0.12 * Math.random();
+          tmp.copy(inner ? palette[2] : accent);
+          gravity[i] = 3.4;
+          drag[i] = 1.5;
+          trail[i] = 0;
+          tails.data.size.fill(0, i * tailSteps, (i + 1) * tailSteps);
+          ember[i] = k % 9 === 0;
+          if (willow) {
+            tmp.copy(palette[0]);
+            velB[p + 1] = Math.abs(velB[p + 1]) * 0.42 + 1.3;
+            velB[p] *= 0.72;
+            velB[p + 2] *= 0.72;
+            gravity[i] = 2.2;
+            drag[i] = 1.9;
+            trail[i] = 0.23;
+          } else if (shape === 2) {
+            const speed = (inner ? 3.8 : 8.5) * jitter;
+            velB[p] = Math.sin(phi) * Math.cos(theta) * speed;
+            velB[p + 1] = Math.cos(phi) * speed;
+            velB[p + 2] = Math.sin(phi) * Math.sin(theta) * speed;
+            if (inner) tmp.copy(palette[0]);
+            else tmp.copy(palette[3]);
+          } else if (shape === 3) {
+            const x = Math.cos(a) * 7 * jitter, y = Math.sin(a) * 4.5 * jitter;
+            velB[p] = x * Math.cos(tilt) - y * Math.sin(tilt);
+            velB[p + 1] = y * Math.cos(tilt) + x * Math.sin(tilt);
+            velB[p + 2] = Math.sin(a) * 2;
+            gravity[i] = 1.8;
+          }
+          tmp.multiplyScalar(0.95 + Math.random() * 0.55);
           baseCol[i * 3] = tmp.r; baseCol[i * 3 + 1] = tmp.g; baseCol[i * 3 + 2] = tmp.b;
           colB[i * 3] = tmp.r; colB[i * 3 + 1] = tmp.g; colB[i * 3 + 2] = tmp.b;
 
           baseSize[i] = 2.2 + Math.random() * 3.0;
           sizeB[i] = baseSize[i];
 
-          maxLife[i] = 1.4 + Math.random() * 1.0;
+          maxLife[i] = (willow ? 2.4 : 1.45) + Math.random() * 0.48 + ember[i] * 0.75;
           life[i] = maxLife[i];
         }
       },
       update: function (dt) {
         let dirty = false;
+        let hasTail = false;
         for (let i = 0; i < M; i++) {
           if (life[i] <= 0) continue;
           dirty = true;
@@ -2352,29 +2521,49 @@
           life[i] -= dt;
           if (life[i] <= 0) {
             life[i] = 0;
+            tails.data.size.fill(0, i * tailSteps, (i + 1) * tailSteps);
             sizeB[i] = 0;
             colB[i * 3] = 0; colB[i * 3 + 1] = 0; colB[i * 3 + 2] = 0;
             continue;
           }
 
           const t = life[i] / maxLife[i];
-          const damp = Math.max(0, 1 - dt * 1.5);
+          const damp = Math.exp(-dt * drag[i]);
 
           velB[i * 3]     *= damp;
-          velB[i * 3 + 1] = velB[i * 3 + 1] * damp - 3.4 * dt;
+          velB[i * 3 + 1] = velB[i * 3 + 1] * damp - gravity[i] * dt;
           velB[i * 3 + 2] *= damp;
 
           posB[i * 3]     += velB[i * 3]     * dt;
           posB[i * 3 + 1] += velB[i * 3 + 1] * dt;
           posB[i * 3 + 2] += velB[i * 3 + 2] * dt;
 
-          const fade = t * t;
+          const fade = Math.pow(t, ember[i] ? 1.15 : 1.8);
+          const glint = ember[i] ? 0.72 + 0.28 * Math.sin(time * 19 + i) : 1;
           colB[i * 3] = baseCol[i * 3] * fade;
           colB[i * 3 + 1] = baseCol[i * 3 + 1] * fade;
           colB[i * 3 + 2] = baseCol[i * 3 + 2] * fade;
-          sizeB[i] = baseSize[i] * (0.35 + 0.65 * t);
+          sizeB[i] = baseSize[i] * glint * (0.18 + 0.82 * Math.sqrt(t));
+          if (trail[i]) {
+            hasTail = true;
+            const span = Math.min(trail[i], maxLife[i] - life[i]);
+            for (let j = 0; j < tailSteps; j++) {
+              const k = i * tailSteps + j, u = (j + 1) / tailSteps;
+              const delay = u * span;
+              for (let axis = 0; axis < 3; axis++) {
+                const p = i * 3 + axis;
+                tails.data.position[k * 3 + axis] = posB[p] - velB[p] * delay;
+                tails.data.color[k * 3 + axis] = colB[p] * (1 - u * 0.85);
+              }
+              tails.data.size[k] = sizeB[i] * (0.85 - 0.58 * u);
+            }
+          }
         }
 
+        tails.object.visible = hasTail;
+        if (hasTail) {
+          for (const name of ['position', 'aColor', 'aSize']) tails.geometry.getAttribute(name).needsUpdate = true;
+        }
         if (dirty) {
           sys.geometry.getAttribute('position').needsUpdate = true;
           sys.geometry.getAttribute('aColor').needsUpdate = true;
@@ -2382,6 +2571,8 @@
         }
       },
       clear: function () {
+        tails.object.visible = false;
+        tails.data.size.fill(0);
         for (let i = 0; i < M; i++) {
           life[i] = 0;
           sizeB[i] = 0;
@@ -2860,35 +3051,286 @@
     return hitVec3;
   }
 
+  // 许愿沿用 TREE 的自转、极光和音乐，单独控制镜头、星星与祝福。
+  let wish = null;
+  const skipWish = document.getElementById('skipWish');
+  let starHover = false, starCharge = 0, starGlow = 0;
+  const chargeDust = createPoints(IS_MOBILE ? 72 : 120, d => {
+    for (let i = 0; i < d.count; i++) {
+      d.phase[i] = Math.random();
+      d.twk[i] = Math.random();
+      d.color.set([1, .72 + .25 * d.twk[i], .42], i * 3);
+    }
+  }, makeMaterial(SIMPLE_VERTEX, { uTwinkle: { value: .35 }, uBlink: { value: 3 } }, 1));
+  chargeDust.object.visible = false;
+  scene.add(chargeDust.object);
+
+  function updateStarFeedback(dt) {
+    const enabled = phase === PHASE.TREE && !wish;
+    const holdingStar = enabled && press && press.star;
+    const amount = holdingStar ? clamp01((performance.now() - press.started) / 1500) : 0;
+    const prayer = holding === 'prayer' && latched !== 'prayer' ? clamp01(heldMs / holdMs.prayer) : 0;
+    const target = enabled ? Math.max(amount, prayer) : 0;
+    starCharge += (target - starCharge) * (1 - Math.exp(-dt * (target > starCharge ? 15 : 6)));
+    starGlow += ((enabled && starHover ? 1 : 0) - starGlow) * (1 - Math.exp(-dt * 8));
+    chargeDust.object.visible = enabled && starCharge > .005;
+    if (!chargeDust.object.visible) return;
+    const d = chargeDust.data;
+    const pull = starCharge * starCharge;
+    for (let i = 0; i < d.count; i++) {
+      const a = d.phase[i] * Math.PI * 2 + pull * 1.6;
+      const r = (.72 + d.twk[i] * 1.34) * (1 - .79 * pull);
+      d.position[i * 3] = starPos.x + r * Math.cos(a);
+      d.position[i * 3 + 1] = starPos.y + r * Math.sin(a);
+      d.position[i * 3 + 2] = starPos.z + .3 * Math.sin(3 * a);
+      d.size[i] = (1.3 + d.twk[i] * 2.4) * Math.min(1, starCharge * 4);
+    }
+    chargeDust.geometry.getAttribute('position').needsUpdate = true;
+    chargeDust.geometry.getAttribute('aSize').needsUpdate = true;
+  }
+  const wishUniforms = {
+    age: { value: 0 },
+    viewport: { value: new THREE.Vector2() },
+    starScreen: { value: new THREE.Vector3() },
+    pixelRatio: { value: 1 }
+  };
+  const lettering = new THREE.ShaderMaterial({
+    uniforms: wishUniforms,
+    transparent: true, depthTest: false, depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    vertexShader: `
+      uniform float age, pixelRatio;
+      uniform vec2 viewport;
+      uniform vec3 starScreen;
+      attribute vec3 timings;
+      varying vec3 light;
+      void main() {
+        float seed = timings.x;
+        float start = timings.y;
+        float end = timings.z;
+        float a = seed * 132.7;
+        vec2 origin = starScreen.xy * viewport * .5;
+        vec2 target = position.xy;
+        float gather = smoothstep(start, start + 1.08, age);
+        float returnToTree = smoothstep(end, end + 1.78, age);
+        float travel = gather * (1. - returnToTree);
+        float arc = sin(3.14159 * travel);
+        float trail = smoothstep(3., 3.8, age) * (1. - smoothstep(4.8, 5.8, age));
+        float lag = fract(seed * 82.4) * (1. - gather) * trail;
+        origin.y -= lag * viewport.y * .14;
+        origin.x += lag * sin(a) * viewport.x * .018;
+        vec2 p = mix(origin, target, travel);
+        float side = sign(target.x);
+        p.x += arc * (side * viewport.x * .016 + cos(a) * viewport.x * .043);
+        p.y += arc * (sin(a) * viewport.y * .065 + (returnToTree > 0. ? -.06 : .018) * viewport.y);
+        float glitter = step(.963, seed);
+        float glint = pow(max(0., cos(age * 2.7 - target.x / viewport.x * 19. + a)), 8.);
+        float shimmer = glitter * glint;
+        p += vec2(cos(a + age), sin(a + age)) * glitter * .75;
+        gl_Position = vec4(2. * p / viewport, 0., 1.);
+        float visible = max(smoothstep(start, start + .25, age), trail * step(.985, seed) * (1. - seed) * 55.)
+          * (1. - smoothstep(.86, 1., returnToTree));
+        gl_PointSize = pixelRatio * position.z * (1. + shimmer * 1.35 - arc * .28);
+        light = mix(vec3(.95, .88, .75), vec3(1., .57, .13), glitter)
+          * visible * (.52 + .22 * fract(a) + .78 * shimmer) * (1. - .46 * arc);
+      }`,
+    fragmentShader: `
+      varying vec3 light;
+      void main() {
+        float r = length(gl_PointCoord - .5) * 2.;
+        gl_FragColor = vec4(light, 1. - smoothstep(.28, 1., r));
+      }`
+  });
+  const letters = new THREE.Points(new THREE.BufferGeometry(), lettering);
+  letters.frustumCulled = false;
+  letters.visible = false;
+  scene.add(letters);
+
+  // 在离屏画布上采样笔画。坐标用 CSS 像素，手机上细笔画也有足够的采样点。
+  function buildLettering() {
+    const w = innerWidth, h = innerHeight;
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const points = [], timings = [];
+    const titleSize = Math.min(w * 0.118, h * 0.105, 112);
+    const smallSize = Math.min(w * 0.054, h * 0.042, 34);
+    function sample(text, font, size, center, chinese) {
+      const spacing = chinese ? size * 0.18 : 0;
+      ctx.font = font;
+      const width = ctx.measureText(text).width + (text.length - 1) * spacing;
+      const step = chinese ? Math.max(0.85, size / 19) : Math.max(1.08, size / 46);
+      const unit = 2 / step;
+      canvas.width = Math.ceil((width + size * .45) * unit);
+      canvas.height = Math.ceil(size * 1.5 * unit);
+      ctx.scale(unit, unit);
+      ctx.font = font;
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fff';
+      const baseline = canvas.height / (2 * unit);
+      if (chinese) {
+        let x = size * .225;
+        for (const ch of text) {
+          ctx.fillText(ch, x, baseline);
+          x += ctx.measureText(ch).width + spacing;
+        }
+      } else {
+        ctx.textAlign = 'center';
+        ctx.fillText(text, canvas.width / (2 * unit), baseline);
+      }
+      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      for (let y = 0; y < canvas.height - 1; y += 2) {
+        for (let x = 0; x < canvas.width - 1; x += 2) {
+          const i = (y * canvas.width + x) * 4 + 3;
+          const alpha = (pixels[i] + pixels[i + 4] + pixels[i + canvas.width * 4] + pixels[i + canvas.width * 4 + 4]) / 1020;
+          if (alpha < .13) continue;
+          const u = (x + 1) / canvas.width;
+          const v = (y + 1) / canvas.height;
+          const seed = Math.random();
+          const jitter = chinese ? .18 : .38;
+          points.push((u - .5) * canvas.width / unit + (seed - .5) * step * jitter,
+            (.5 - center) * h + (.5 - v) * canvas.height / unit + (Math.random() - .5) * step * jitter,
+            step * (1.12 + .55 * alpha) * (.82 + seed * .32));
+          const delay = chinese ? 5.82 + u * 1.3 + v * .16 : 4.78 + u * 1.45;
+          timings.push(seed, delay + seed * .15, 11.55 + (1 - Math.abs(2 * u - 1)) * .88 + seed * .26);
+        }
+      }
+    }
+    sample('Merry Christmas', 'italic ' + titleSize + 'px "Times New Roman", serif', titleSize, .235, false);
+    sample('愿你所愿，皆有星光。', smallSize + 'px "Songti SC", SimSun, serif', smallSize, .325, true);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+    geometry.setAttribute('timings', new THREE.Float32BufferAttribute(timings, 3));
+    letters.geometry.dispose();
+    letters.geometry = geometry;
+    wishUniforms.viewport.value.set(w, h);
+  }
+
+  function wishEase(t, start, end) {
+    const k = clamp01((t - start) / (end - start));
+    return k * k * (3 - 2 * k);
+  }
+
+  function startWish() {
+    if (phase !== PHASE.TREE || wish) return;
+    cancelPress();
+    rocket.clear();
+    burst.clear();
+    comet.clear();
+    burstFlash.visible = false;
+    burstFlashT = 0;
+    wish = { elapsed: 0, cue: 0 };
+    clearTimeout(idleTimer);
+    document.body.classList.remove('quiet');
+    document.body.classList.add('wishing');
+    hintEl.classList.remove('show');
+    skipWish.hidden = false;
+  }
+
+  function finishWish() {
+    if (!wish) return;
+    wish = null;
+    lookTarget.y = 0.35;
+    camera.position.z = camBase.z;
+    starPos.copy(STAR_HOME);
+    starScale = starOp = 1;
+    starKick = 0;
+    letters.visible = false;
+    skipWish.hidden = true;
+    document.body.classList.remove('wishing');
+    burst.clear();
+    comet.clear();
+    burstFlash.visible = false;
+    burstFlashT = 0;
+    setHint(phase);
+  }
+  skipWish.addEventListener('click', finishWish);
+  window.addEventListener('keydown', e => {
+    if (e.key === 'Escape') finishWish();
+  });
+
+  function updateWish(elapsed) {
+    if (!wish) return;
+    wish.elapsed += elapsed;
+    const t = wish.elapsed;
+    if (t >= 15) {
+      finishWish();
+      launchMeteors(3);
+      return;
+    }
+    const rise = wishEase(t, 3, 5) * (1 - wishEase(t, 12.6, 15));
+    const framing = wishEase(t, 2.5, 5) * (1 - wishEase(t, 12, 15));
+    const lift = view.halfH * 0.42 * framing;
+    lookTarget.y = 0.35 + lift;
+    camera.position.y += lift;
+    camera.position.z = camBase.z * (1 + 0.34 * framing);
+    camera.lookAt(lookTarget);
+    camera.updateMatrixWorld();
+    const top = pointerToWorld(0, 0.53);
+    starPos.copy(STAR_HOME).lerp(top, rise);
+    starOp = 1 - wishEase(t, 4.85, 5.5) + wishEase(t, 13.65, 14.65);
+    starScale = (1 + 0.2 * wishEase(t, 0, 1.5) * (1 - framing))
+      * (1 - 0.8 * wishEase(t, 4.8, 5.5) + 0.8 * wishEase(t, 13.65, 14.85));
+    if (wish.cue === 0 && t >= 1.5) {
+      comet.fire();
+      SFX.comet(CONFIG.cometDur);
+      wish.cue++;
+    }
+    if (wishUniforms.viewport.value.x !== innerWidth || wishUniforms.viewport.value.y !== innerHeight) {
+      buildLettering();
+    }
+    letters.visible = t >= 3;
+    wishUniforms.age.value = t;
+    wishUniforms.starScreen.value.copy(starPos).project(camera);
+  }
+
   /* ---------- 08-1 HUD ---------- */
   const HINT_TEXT = {};
-  HINT_TEXT[PHASE.STANDBY] = '点击点亮';
-  HINT_TEXT[PHASE.GATHER]  = '正在汇聚成树 …';
-  HINT_TEXT[PHASE.TREE]    = '点击绽放烟花';
-  HINT_TEXT[PHASE.BURST]   = '点击收回成树';
+  HINT_TEXT[PHASE.STANDBY] = '轻点，唤醒星光';
+  HINT_TEXT[PHASE.GATHER]  = '';
+  HINT_TEXT[PHASE.TREE]    = '轻点夜空，绽放烟花 · 长按星星许愿';
+  HINT_TEXT[PHASE.BURST]   = '拨动星尘 · 轻点让星光归来';
   HINT_TEXT[PHASE.REGROUP] = '';
   HINT_TEXT[PHASE.RESET]   = '';
 
+  // 只在成树时自动收起，保留摄像头状态和键盘焦点。
+  let idleTimer;
+  function showControls() {
+    document.body.classList.remove('quiet');
+    clearTimeout(idleTimer);
+    if (phase !== PHASE.TREE || GEST_ON() || wish) return;
+    idleTimer = setTimeout(function () {
+      if (!GEST.box.classList.contains('min') || document.querySelector('button:focus-visible')) return;
+      document.body.classList.add('quiet');
+    }, 6500);
+  }
+  window.addEventListener('pointerdown', showControls, true);
+  window.addEventListener('keydown', showControls, true);
+  window.addEventListener('focusin', showControls);
+
   function setHint(p) {
+    showControls();
+    cancelPress();
     let txt = HINT_TEXT[p] || '';
-    // 音乐：阶段切换只改目标音量（待机不响 / 汇聚淡入 / 成树满 / 炸开压低 / 重播淡出）
+    // 音乐：阶段切换只改目标音量（待机不响 / 汇聚淡入 / 成树满 / 重播淡出）
     MUSIC.phase(p);
     // 手势开启后，在待机 / 成树 / 炸开三个阶段补一句手势提示
     if (GEST_ON()) {
-      if (p === PHASE.STANDBY)      txt = '点击点亮 · 或比个「1」';
-      else if (p === PHASE.TREE)    txt = '点击绽放烟花 · 右手张开可炸开';
-      else if (p === PHASE.BURST)   txt = '点击收回成树 · 或握拳';
+      if (p === PHASE.STANDBY)      txt = '伸出食指，点亮这片星海';
+      else if (p === PHASE.TREE)    txt = '右手张开，散作星尘 · 双手合十许愿';
+      else if (p === PHASE.BURST)   txt = '握拳，让星光归来';
     }
+    if (wish) txt = '';
     hintTxt.textContent = txt;
     hintEl.classList.toggle('pulse', p === PHASE.STANDBY || p === PHASE.BURST);
     hintEl.classList.toggle('show', txt.length > 0);
     if (replayRow) {
-      replayRow.classList.toggle('hidden', p === PHASE.STANDBY || p === PHASE.RESET ||
-                                          p === PHASE.GATHER || p === PHASE.REGROUP);
+      replayRow.inert = p !== PHASE.TREE && p !== PHASE.BURST;
+      replayRow.classList.toggle('hidden', replayRow.inert);
     }
     // 飘雪开关：星海 / 汇聚 / 重播回星海时都藏起来，成树之后才给
     if (snowRow) {
       const snowOK = (p === PHASE.TREE || p === PHASE.BURST || p === PHASE.REGROUP);
+      snowRow.inert = !snowOK;
       snowRow.classList.toggle('hidden', !snowOK);
     }
     // 手势图例：只在手势开启且处于可操作阶段时显示，当前阶段用不上的手势压暗
@@ -2979,6 +3421,7 @@
   }
 
   function enterGather() {
+    clock.getDelta();                     // 第一帧从点击时刻算起
     phase = PHASE.GATHER;
     phaseElapsed = 0;
     gatherElapsed = 0;
@@ -2999,6 +3442,7 @@
     hero.scale.setScalar(1);
     heroUniforms.uGather.value = GATHER_T + 10;    // 保证所有粒子 e = 1
     heroUniforms.uLight.value = 1;
+    heroUniforms.uSweep.value = fromGather ? 1.12 : -1;
     heroUniforms.uTreeMix.value = 1;
     treeRot = hero.rotation.y;
     auroraOn = true;                                    // 极光从这一刻才开始缓入（汇聚阶段全程为 0）
@@ -3011,7 +3455,9 @@
   }
 
   function startReset() {
+    if (wish) finishWish();
     if (phase !== PHASE.TREE && phase !== PHASE.BURST) return;
+    heroUniforms.uSweep.value = -1;
     phase = PHASE.RESET;
     resetElapsed = 0;
     // 重播回星海：飘雪一并关掉，回到初始状态（按钮在星海阶段本来也不显示）
@@ -3047,6 +3493,7 @@
   /* 树体炸开：粒子沿"树轴 → 粒子"的径向向外冲出，停在半空成一团缓缓漂浮的银白星尘 */
   function enterBurst() {
     if (phase !== PHASE.TREE) return;
+    heroUniforms.uSweep.value = -1;
     phase = PHASE.BURST;
     phaseElapsed = 0;
     burstElapsed = 0;
@@ -3133,6 +3580,9 @@
   // 在 w 处炸开（火箭到顶时调用）
   function fireworkAt(w) {
     burst.fire(w);
+    camera.updateMatrixWorld();
+    dustImpact.copy(w).project(camera);
+    impactTime = time;
     pulseBloom(1, 0.12);
     burstFlash.position.copy(w);
     burstFlash.visible = true;
@@ -3153,6 +3603,7 @@
 
   // 树体炸开成悬浮星尘（不再退回星海；握拳 / 点击可收回成树）
   function actionBurstToSea() {
+    if (wish) return false;
     if (phase !== PHASE.TREE) return false;
     enterBurst();
     return true;
@@ -3178,7 +3629,9 @@
 
   // 金色流光：一道金光沿彩灯螺旋从树底绕到树顶（右手二指）
   function actionComet() {
-    if (phase !== PHASE.TREE) return false;
+    const now = performance.now();
+    if (wish || phase !== PHASE.TREE || now - GEST.last.comet < GAP.comet) return false;
+    GEST.last.comet = now;
     comet.fire();
     pulseBloom(0.35, 0.18);
     SFX.comet(CONFIG.cometDur);
@@ -3210,29 +3663,94 @@
   }
 
   /* ---------- 08-4 输入（鼠标 / 触摸） ---------- */
+  const canvas = renderer.domElement;
+  let press = null;
+  function pointerRegion() {
+    camera.updateMatrixWorld();
+    const star = tmpVec3.copy(starPos).project(camera);
+    const dx = (star.x - pointerTarget.x) * innerWidth / 2;
+    const dy = (star.y - pointerTarget.y) * innerHeight / 2;
+    if (Math.hypot(dx, dy) < Math.max(24, 0.64 / view.worldPerPx)) return 'star';
+    const w = pointerToWorld(pointerTarget.x, pointerTarget.y);
+    const h = (w.y - CONFIG.baseY) / CONFIG.treeHeight;
+    return h >= -0.1 && h <= 1 && Math.abs(w.x) <= CONFIG.treeRadius * treeProfile(h) + 0.22
+      ? 'tree' : 'sky';
+  }
+  function pointHint(region) {
+    if (wish || phase !== PHASE.TREE || GEST_ON()) return;
+    const text = region === 'star' ? '轻点看流光 · 长按许个愿'
+      : region === 'tree' ? '长按，让星光散开' : '轻点夜空，绽放烟花';
+    if (text !== hintTxt.textContent) hintTxt.textContent = text;
+  }
+  function cancelPress() {
+    if (press) clearTimeout(press.timer);
+    press = null;
+  }
+
   window.addEventListener('pointermove', function (e) {
+    showControls();
+    if (press && e.pointerId === press.id && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 12) {
+      cancelPress();                           // 滑动拨星尘不触发收回
+    }
     if (camDragging) return;             // 拖小窗时别让树跟着抖
     pointerTarget.x = (e.clientX / window.innerWidth) * 2 - 1;
     pointerTarget.y = -(e.clientY / window.innerHeight) * 2 + 1;
     pointerActive = true;
+    if (!press && phase === PHASE.TREE && !wish && e.target === canvas) {
+      const region = pointerRegion();
+      starHover = e.pointerType === 'mouse' && region === 'star';
+      pointHint(region);
+    } else if (!press) starHover = false;
   }, { passive: true });
 
   function handlePointerDown(e) {
+    if (!e.isPrimary || e.button !== 0 || wish) return;
     pointerTarget.x = (e.clientX / window.innerWidth) * 2 - 1;
     pointerTarget.y = -(e.clientY / window.innerHeight) * 2 + 1;
     pointerActive = true;
 
     if (phase === PHASE.STANDBY) {
       actionSummon();                       // 点亮：星星从上方落下，把星海卷成树
-    } else if (phase === PHASE.TREE) {
-      launchFirework(pointerToWorldFront(pointerTarget.x, pointerTarget.y));
-    } else if (phase === PHASE.BURST) {
-      actionRegroup();                      // 炸开悬浮时点一下 = 握拳，把星尘收回成树
+      return;
     }
-    // GATHER / REGROUP / RESET：点击无效（阶段互斥）
+    if (phase !== PHASE.TREE && phase !== PHASE.BURST) return;
+
+    cancelPress();
+    if (e.isTrusted) canvas.setPointerCapture(e.pointerId);
+    press = { id: e.pointerId, x: e.clientX, y: e.clientY, ndc: pointerTarget.clone() };
+    if (phase === PHASE.BURST) return;
+
+    const region = pointerRegion();
+    pointHint(region);
+    press.star = region === 'star';
+    if (press.star) {
+      press.started = performance.now();
+      press.timer = setTimeout(startWish, 1500);
+    } else if (region === 'tree') {
+      press.timer = setTimeout(actionBurstToSea, 550);
+    }
   }
 
-  renderer.domElement.addEventListener('pointerdown', handlePointerDown, { passive: true });
+  canvas.addEventListener('pointerdown', handlePointerDown);
+  canvas.addEventListener('pointerup', function (e) {
+    if (!press || press.id !== e.pointerId) return;
+    const tap = press;
+    cancelPress();
+    if (phase === PHASE.BURST) return actionRegroup();
+    if (phase !== PHASE.TREE) return;
+    if (tap.star) {
+      if (performance.now() - tap.started < 450) actionComet();
+    }
+    else launchFirework(pointerToWorldFront(tap.ndc.x, tap.ndc.y));
+    if (!tap.star && !GEST_ON()) hintTxt.textContent = '轻点星星看流光 · 长按许个愿';
+  });
+  canvas.addEventListener('pointercancel', cancelPress);
+  canvas.addEventListener('lostpointercapture', function (e) {
+    if (press && press.id === e.pointerId) cancelPress();
+  });
+  canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  canvas.addEventListener('pointerleave', () => { starHover = false; });
+  window.addEventListener('blur', () => { starHover = false; cancelPress(); });
   replayEl.addEventListener('click', function () { startReset(); });
 
   // 浏览器策略：第一次用户手势才能解锁音频。用捕获阶段监听，任何点击 / 按键都算
@@ -3242,8 +3760,8 @@
 
   // 页面切到后台时挂起音频，回来再恢复
   document.addEventListener('visibilitychange', function () {
-    if (document.hidden) { SFX.suspend(); MUSIC.suspend(); }
-    else { SFX.resume(); MUSIC.resume(); }
+    if (document.hidden) { cancelPress(); resetGestures(); SFX.suspend(); MUSIC.suspend(); }
+    else { clock.getDelta(); SFX.resume(); MUSIC.resume(); }
   });
 
   // 音效开关（控制列第一行）。跟音乐各管各的：关掉音效，音乐照放
@@ -3338,8 +3856,8 @@
     posAttr.needsUpdate = true;
   }
 
-  function updateGather(dt) {
-    gatherElapsed += dt;
+  function updateGather(dt, elapsed = dt) {
+    gatherElapsed += elapsed;
     const t = gatherElapsed;
 
     // 星星：沿轨迹移动，第一次落地时给一个小的辉光脉冲
@@ -3401,8 +3919,9 @@
   }
 
   /* 炸开悬浮：先向外冲出（缓出），然后停在半空缓缓漂浮；鼠标可以把星尘推开 */
-  function updateBurst(dt) {
-    burstElapsed += dt;
+  function updateBurst(dt, elapsed = dt) {
+    const flying = burstElapsed < CONFIG.burstOut;
+    burstElapsed += elapsed;
     const kb = clamp01(burstElapsed / CONFIG.burstOut);
     const kk = 1 - Math.pow(1 - kb, 3);                 // 缓出：冲出去很快，然后停住
 
@@ -3420,7 +3939,7 @@
       const tz = bx * sa + bz * ca;
       const ty = burstPos[ix + 1];
 
-      if (kb < 1) {                                     // 冲出阶段：直接插值，不做物理
+      if (flying) {                                    // 低帧率跨过终点时也落到目标位置
         pos[ix]     = gStart[ix]     + (tx - gStart[ix])     * kk;
         pos[ix + 1] = gStart[ix + 1] + (ty - gStart[ix + 1]) * kk;
         pos[ix + 2] = gStart[ix + 2] + (tz - gStart[ix + 2]) * kk;
@@ -3593,10 +4112,6 @@
     renderer.setSize(w, h);
     applyComposerDPR();       // 后处理分辨率 = 满档 × 当前性能档位
 
-    for (let i = 0; i < allMaterials.length; i++) {
-      allMaterials[i].uniforms.uPixelRatio.value = renderer.getPixelRatio();
-    }
-
     layoutCamera();
 
     rebuildSeaTargets();       // 星海"家"的位置跟着视口重排
@@ -3646,8 +4161,11 @@
   function applyComposerDPR() {
     const base = Math.min(renderer.getPixelRatio(), QUALITY.composerDPR);
     PERF.baseDPR = base;
-    composer.setPixelRatio(Math.max(0.75, base * PERF_DPR[PERF.level]));
+    const ratio = Math.max(0.65, base * PERF_DPR[PERF.level]);
+    composer.setPixelRatio(ratio);
     composer.setSize(window.innerWidth, window.innerHeight);
+    // 画质切换时同步点精灵尺寸，防止降分辨率后整棵树变粗、过亮。
+    for (const mat of allMaterials) mat.uniforms.uPixelRatio.value = ratio;
   }
 
   function setPerfLevel(lv) {
@@ -3664,11 +4182,6 @@
     PERF.acc = 0;
     PERF.frames = 0;
 
-    if (!GEST_ON()) {                           // 没开手势就不需要降级
-      if (PERF.level !== 0) setPerfLevel(0);
-      PERF.lowT = 0; PERF.highT = 0;
-      return;
-    }
     if (PERF.fps < 40)      { PERF.lowT += 1;  PERF.highT = 0; }
     else if (PERF.fps > 57) { PERF.highT += 1; PERF.lowT = 0; }
     else                    { PERF.lowT = 0;   PERF.highT = 0; }
@@ -3677,14 +4190,20 @@
     else if (PERF.highT >= 5 && PERF.level > 0)  { setPerfLevel(PERF.level - 1); PERF.highT = 0; }
   }
 
+  document.addEventListener('visibilitychange', function () {
+    clock.getDelta();                     // 后台停留不计入演出时长
+    cancelPress();
+  });
+
   function animate() {
     requestAnimationFrame(animate);
 
-    const rawDt = clock.getDelta();
-    const dt = Math.min(rawDt, 0.05);
+    if (document.hidden) return;
+    const elapsed = clock.getDelta();     // 分镜跟前台实际时间，弹簧积分仍限制在 50ms
+    const dt = Math.min(elapsed, 0.05);
     time += dt;
-    phaseElapsed += dt;
-    if (rawDt < 0.25) perfTick(rawDt);          // 切后台回来的那一帧不算
+    phaseElapsed += elapsed;
+    perfTick(elapsed);
 
     for (let i = 0; i < allMaterials.length; i++) {
       allMaterials[i].uniforms.uTime.value = time;
@@ -3701,10 +4220,10 @@
 
     switch (phase) {
       case PHASE.STANDBY:  updateStandby(dt);  break;
-      case PHASE.GATHER:   updateGather(dt);   break;
-      case PHASE.BURST:    updateBurst(dt);    break;
-      case PHASE.REGROUP:  updateRegroup(dt);  break;
-      case PHASE.RESET:    updateReset(dt);    break;
+      case PHASE.GATHER:   updateGather(dt, elapsed); break;
+      case PHASE.BURST:    updateBurst(dt, elapsed);  break;
+      case PHASE.REGROUP:  updateRegroup(elapsed);    break;
+      case PHASE.RESET:    updateReset(elapsed);      break;
       case PHASE.TREE: {
         // 只有 TREE 阶段自转 + 视差；转速在 0.8 秒内从 0 缓入，避免成树瞬间突然转起来
         const ramp = clamp01(phaseElapsed / 0.8);
@@ -3712,6 +4231,12 @@
         treeRot += dt * CONFIG.rotateSpeed * rotRamp;
         hero.rotation.y = treeRot;
         hero.scale.setScalar(1 + 0.006 * Math.sin(time * 0.8));
+        if (heroUniforms.uSweep.value > -1) {
+          heroUniforms.uSweep.value = Math.max(-1, 1.12 - phaseElapsed * 0.88);
+          // 光抵达下缘时，雪地接住余辉，再缓慢回落。
+          const tail = (phaseElapsed - 1.34) / 0.38;
+          haloMatWarm.opacity = 0.18 + 0.36 * Math.exp(-tail * tail);
+        }
         break;
       }
     }
@@ -3734,6 +4259,9 @@
     camera.position.y = camBase.y + pointerSm.y * px * 0.55;
     camera.lookAt(lookTarget);
 
+    updateWish(elapsed);
+    updateStarFeedback(dt);
+
     // 星海层次：待机与汇聚期间拉开亮星与暗星
     const seaTarget = (phase === PHASE.STANDBY || phase === PHASE.GATHER) ? 1 : 0;
     seaMix += (seaTarget - seaMix) * Math.min(1, dt * 2.2);
@@ -3749,14 +4277,14 @@
     starObj.rotation.y = Math.sin(time * 0.33) * 0.15;
     starMat.uniforms.uTime.value = time;
     // 待机时星星是画面唯一的焦点，提亮一档；成树后回落到正常，避免过曝
-    const starGainTarget = (phase === PHASE.STANDBY) ? 1.55 : (1.0 + kick * 1.4);
+    const starGainTarget = (phase === PHASE.STANDBY) ? 1.55 : (1.0 + kick * 1.4 + starGlow * .18 + starCharge * .6);
     starGainCur += (starGainTarget - starGainCur) * Math.min(1, dt * 2.5);
     starMat.uniforms.uGain.value = starGainCur;
     starMat.uniforms.uOpacity.value = starOp;
     starObj.visible = starOp > 0.002;
     starHalo.position.copy(starPos);
     starHalo.scale.setScalar(2.5 * (1 + 0.05 * Math.sin(time * 1.6) + kick * 0.8));
-    starHalo.material.opacity = starOp * (phase === PHASE.STANDBY ? 0.34 : 0.26);
+    starHalo.material.opacity = starOp * (phase === PHASE.STANDBY ? 0.34 : 0.26 + starGlow * .07 + starCharge * .16);
 
     // 雪花：默认不飘；右手拇指食指捏合一下开，再捏一下关
     const snowTarget = snowForce ? 0.98 : 0;
@@ -3765,8 +4293,8 @@
     if (snowOp > 0.01) snow.update(time);
 
     // 极光：成树后缓入，重播时退掉；成树前 auroraK 恒为 0，背板不参与渲染
-    if (auroraOn) auroraK = Math.min(1, auroraK + dt / AURORA.fadeIn);
-    else if (auroraK > 0) auroraK = Math.max(0, auroraK - dt / AURORA.fadeOut);
+    if (auroraOn) auroraK = Math.min(1, auroraK + elapsed / AURORA.fadeIn);
+    else if (auroraK > 0) auroraK = Math.max(0, auroraK - elapsed / AURORA.fadeOut);
     const auroraE = auroraK * auroraK * (3 - 2 * auroraK);
     auroraLayers[0].material.uniforms.uK.value = auroraE;
     auroraLayers[0].material.uniforms.uTime.value = time;
@@ -3781,7 +4309,7 @@
     rocket.update(dt);
     burst.update(dt);
     comet.object.rotation.y = hero.rotation.y;
-    comet.update(dt);
+    comet.update(Math.min(elapsed, 0.25));
     // 辉光脉冲：先渐起到目标值，再自然衰减（不做一帧跳变）
     if (bloomTarget > 0) {
       bloomFlash = Math.min(bloomTarget, bloomFlash + (bloomTarget / bloomAttack) * dt);
@@ -3806,6 +4334,7 @@
 
     // 星尘缓慢旋转
     dustSys.object.rotation.y = -time * 0.018;
+    updateSky();
 
     composer.render();
 
@@ -3871,8 +4400,7 @@
     ctx:   null,
     lastDetect: 0,
     every: 1000 / 18,                    // 识别频率约 18fps（掉帧时会自动降档，见 PERF）
-    cnt:  { point: 0, pinch: 0, twoR: 0, palm: 0, thumb: 0, fist: 0 },
-    last: { summon: 0, fire: 0, comet: 0, burst: 0, regroup: 0, snow: 0 },
+    last: { summon: 0, fire: 0, comet: -Infinity, burst: 0, regroup: 0, snow: 0 },
     muteAll: 0,                          // 捏合触发后的全局手势屏蔽（毫秒时间戳）
     mutePalm: 0,                         // 右手二指触发后对"五指张开"的屏蔽
     resumeAt: 0,                         // 拖拽小窗后，暂停识别到这个时间点为止
@@ -3999,15 +4527,13 @@
   ];
   const HAND_FLIP = false;    // 若发现左右手判反，把它改成 true 即可
 
-  // 每个手势要稳住多少帧才触发（和下面的判定阈值保持一致）
-  const GEST_TH = { point: 5, pinch: 4, twoR: 4, palm: 6, thumb: 4, fist: 4 };
-  // 当前阶段哪些手势真的会触发 —— 进度线只给这些手势画，免得"填满了却没反应"
+  // 以有效视频样本的时间差计时，降帧时保持相同的动作时长。
+  const holdMs = { point: 280, pinch: 225, twoR: 225, palm: 335, thumb: 225, fist: 225, prayer: 1000 };
+  const gestureAction = { point: 'summon', pinch: 'snow', twoR: 'comet', palm: 'burst', thumb: 'fire', fist: 'regroup' };
   function gestureLive(name) {
     if (phase === PHASE.STANDBY) return name === 'point';
-    if (phase === PHASE.TREE)    return name === 'pinch' || name === 'twoR' ||
-                                        name === 'palm'  || name === 'thumb';
-    if (phase === PHASE.BURST)   return name === 'fist' || name === 'pinch';
-    return false;
+    if (phase === PHASE.TREE) return name !== 'point' && name !== 'fist' && name !== 'pair';
+    return phase === PHASE.BURST && (name === 'fist' || name === 'pinch');
   }
   function setProg(k) {
     if (!GEST.prog) return;
@@ -4148,27 +4674,111 @@
     if (!ok) return '';
 
     GEST.last[kind] = now;
-    GEST.hitT = 6;
+    GEST.hitT = now + 330;
     GEST.box.classList.add('hit');
     SFX.tick(true);                         // 手势触发确认：极轻的一声"嗒"
     return GEST_LABEL[kind];
   }
 
+  // 合十时两掌靠拢、手指朝上。用掌长归一化，允许侧面视角下的遮挡。
+  function palmsTogether(a, b, aspect) {
+    const gap = (v, w) => Math.hypot((v.x - w.x) * aspect, v.y - w.y);
+    const size = (gap(a[0], a[9]) + gap(b[0], b[9])) * 0.5;
+    if (size < 0.035 || gap(a[0], b[0]) > 1.1 * size || gap(a[9], b[9]) > 0.8 * size) return false;
+    let aligned = 0;
+    for (const tip of [8, 12, 16, 20]) {
+      if (a[tip].y < a[9].y - size * 0.38 && b[tip].y < b[9].y - size * 0.38 &&
+          gap(a[tip], b[tip]) < size * 0.62) aligned++;
+    }
+    return aligned >= 3;
+  }
+
+  let videoFrame = -1;
+  let holding = '', heldMs = 0, lastSample = 0, missingSince = 0;
+  let latched = '';
+
+  function resetGestures() {
+    holding = '';
+    heldMs = lastSample = missingSince = 0;
+    videoFrame = -1;
+    latched = '';
+    setProg(0);
+  }
+
+  function acceptGesture(pose, now) {
+    if (!pose) {
+      // 短暂遮挡时暂停计时，恢复后只累计新的有效样本。
+      if (!missingSince) missingSince = now;
+      if (now - missingSince > 180) {
+        holding = '';
+        heldMs = 0;
+        latched = '';
+        setProg(0);
+      }
+      return '';
+    }
+    const delta = now - lastSample;
+    const expired = missingSince ? now - missingSince > 180 : delta > 220;
+    if (missingSince && expired) latched = '';
+    if (pose !== holding || expired) {
+      holding = pose;
+      heldMs = 0;
+    } else if (!missingSince) heldMs += delta;
+    missingSince = 0;
+    lastSample = now;
+    if (latched !== pose) latched = '';
+    if (wish || !gestureLive(pose) || latched === pose) {
+      setProg(0);
+      return '';
+    }
+    setProg(heldMs / holdMs[pose]);
+    if (heldMs < holdMs[pose]) return '';
+    if (now < GEST.muteAll && pose !== 'prayer') return '';
+    if (pose === 'prayer') {
+      latched = pose;
+      startWish();
+      return '星愿时刻';
+    }
+    const fired = fireGesture(gestureAction[pose], now);
+    if (fired) {
+      latched = pose;
+      if (pose === 'pinch') GEST.muteAll = now + 700;
+      if (pose === 'twoR') GEST.mutePalm = now + 600;
+    }
+    return fired;
+  }
+
   /* 由 animate() 在渲染完成后调用（不再单独跑一条 rAF 循环） */
   function gestureStep(now) {
-    if (camDragging || now < GEST.resumeAt) { setProg(0); return; }   // 拖小窗时手在镜头前乱晃，先不判
+    if (camDragging || now < GEST.resumeAt) { resetGestures(); return; }   // 拖小窗时手在镜头前乱晃，先不判
     if (now - GEST.lastDetect < GEST.every) return;
     GEST.lastDetect = now;
-    if (!GEST.landmarker || GEST.video.readyState < 2) { setProg(0); return; }
+    if (!GEST.landmarker || GEST.video.readyState < 2) { acceptGesture('', now); return; }
 
+    if (GEST.video.currentTime === videoFrame) {
+      if (now - lastSample > 220) acceptGesture('', now);
+      return;
+    }
+    videoFrame = GEST.video.currentTime;
     let res = null;
-    try { res = GEST.landmarker.detectForVideo(GEST.video, now); } catch (e) { return; }
+    try { res = GEST.landmarker.detectForVideo(GEST.video, now); } catch (e) { acceptGesture('', now); return; }
 
     drawHands(res);
 
     const hands = (res && res.landmarks) || [];
     const hs    = (res && res.handedness) || [];
     GEST.hands = hands.length;
+    if (GEST.hitT && now >= GEST.hitT) {
+      GEST.hitT = 0;
+      GEST.box.classList.remove('hit');
+    }
+    if (hands.length === 2 && phase === PHASE.TREE) {
+      const together = palmsTogether(hands[0], hands[1], GEST.video.videoWidth / GEST.video.videoHeight || 1);
+      const result = acceptGesture(together ? 'prayer' : 'pair', now);
+      GEST.tag.textContent = wish ? '星愿时刻' : result || '双手合十 · 许个愿';
+      GEST.muteAll = now + 350;
+      return;
+    }
 
     let point = false, twoR = false, palmR = false, thumbR = false, fist = false, pinchR = false;
     const names = [];
@@ -4187,64 +4797,17 @@
       else if (g === 'palm' && side === 'R') { palmR = true; names.push('右手·张开'); }
     }
 
-    const c = GEST.cnt;
-    c.point = point  ? c.point + 1 : 0;
-    c.pinch = pinchR ? c.pinch + 1 : 0;
-    c.twoR  = twoR   ? c.twoR  + 1 : 0;
-    c.palm  = palmR  ? c.palm  + 1 : 0;
-    c.thumb = thumbR ? c.thumb + 1 : 0;
-    c.fist  = fist   ? c.fist  + 1 : 0;
-
-    // 防误触 1：右手捏合触发后 0.7s 内屏蔽所有判定 —— 松手那一下的"五指张开"会被吞掉
-    // 防误触 2：右手二指触发后 0.6s 内屏蔽"五指张开" —— 二指 → 张开的过渡不会误炸
-    if (now < GEST.muteAll) {
-      c.point = 0; c.pinch = 0; c.twoR = 0; c.palm = 0; c.thumb = 0; c.fist = 0;
-    }
-    if (now < GEST.mutePalm) c.palm = 0;
-
-    // 进度线：取"最接近触发"的那个手势，稳住多久就填多满
-    let progK = 0;
-    for (const key in GEST_TH) {
-      if (!gestureLive(key)) continue;
-      const v = c[key] / GEST_TH[key];
-      if (v > progK) progK = v;
-    }
-    setProg(progK);
-
-    // 优先级：右手捏合 > 右手二指 > 右手张开 > 右手竖拇指 > 单指 > 握拳
-    let fired = '';
-    if (c.pinch >= 4) {
-      fired = fireGesture('snow', now);
-      if (fired) GEST.muteAll = now + 700;
-    }
-    else if (c.twoR >= 4) {
-      fired = fireGesture('comet', now);
-      if (fired) GEST.mutePalm = now + 600;
-    }
-    else if (c.palm >= 6)  fired = fireGesture('burst', now);
-    else if (c.thumb >= 4) fired = fireGesture('fire', now);
-    else if (c.point >= 5) fired = fireGesture('summon', now);
-    else if (c.fist >= 4)  fired = fireGesture('regroup', now);
-
-    if (fired) {
-      c.point = 0; c.pinch = 0; c.twoR = 0; c.palm = 0; c.thumb = 0; c.fist = 0;
-      GEST.tag.textContent = fired;
-    } else if (!hands.length) {
-      GEST.tag.textContent = '等待手进入画面';
-    } else {
-      GEST.tag.textContent = names.length ? names.join(' · ') : ('识别到 ' + hands.length + ' 只手');
-    }
-
-    if (GEST.hitT > 0) {
-      GEST.hitT--;
-      if (GEST.hitT <= 0) GEST.box.classList.remove('hit');
-    }
+    const pose = pinchR ? 'pinch' : twoR ? 'twoR' : palmR ? 'palm' :
+      thumbR ? 'thumb' : point ? 'point' : fist ? 'fist' : '';
+    const blocked = now < GEST.muteAll || (pose === 'palm' && now < GEST.mutePalm);
+    const fired = acceptGesture(blocked && pose !== holding ? '' : pose, now);
+    GEST.tag.textContent = wish ? '星愿时刻' : fired || names.join(' · ') || '等待手进入画面';
   }
 
   GEST.btn.addEventListener('click', async function () {
     if (GEST.loading || GEST.on) return;
     GEST.loading = true;
-    const label = GEST.btn.querySelector('span:last-child');
+    const label = GEST.btn.querySelector('span');
     const setLabel = function (t) { if (label) label.textContent = t; };
     setLabel('正在启动 …');
     try {
@@ -4280,18 +4843,25 @@
       }
 
       setLabel('打开摄像头 …');
-      GEST.stream = await Promise.race([
-        navigator.mediaDevices.getUserMedia({
-          // 模型输入只要 224×224，480×360 足够；分辨率降一档可以少解码、少上传纹理
-          video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 } },
-          audio: false
-        }),
-        new Promise(function (_, rej) {
-          setTimeout(function () { rej(new Error('摄像头无响应')); }, 20000);
-        })
-      ]);
+      const request = navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 } },
+        audio: false
+      });
+      let timer;
+      try {
+        GEST.stream = await Promise.race([request, new Promise(function (_, reject) {
+          timer = setTimeout(function () {
+            // 超时后用户才同意时，也要释放迟到的摄像头流。
+            request.then(stream => stream.getTracks().forEach(track => track.stop()), () => {});
+            reject(new Error('摄像头无响应'));
+          }, 20000);
+        })]);
+      } finally {
+        clearTimeout(timer);
+      }
       GEST.video.srcObject = GEST.stream;
-      await GEST.video.play().catch(function () {});
+      await GEST.video.play();
+      GEST.stream.getVideoTracks()[0].onended = stopCamera;
 
       GEST.on = true;
       GEST.loading = false;
@@ -4304,11 +4874,28 @@
       SFX.uiOn();                          // 开启成功：两个音的上行确认音
       setHint(phase);                       // 手势识别由 animate() 在渲染后驱动
     } catch (e) {
+      if (GEST.stream) stopCamera();
       GEST.loading = false;
-      setLabel('启动失败 · 点此重试');
-      GEST.tag.textContent = '需要摄像头权限';
+      if (!GEST.landmarker) setLabel('模型加载失败 · 重试');
+      else if (e.name === 'NotAllowedError') setLabel('请允许摄像头 · 重试');
+      else setLabel('摄像头不可用 · 重试');
     }
   });
+
+  function stopCamera() {
+    GEST.on = false;
+    resetGestures();
+    if (GEST.stream) GEST.stream.getTracks().forEach(track => track.stop());
+    GEST.stream = null;
+    GEST.video.srcObject = null;
+    GEST.ctx.clearRect(0, 0, GEST.canvas.width, GEST.canvas.height);
+    GEST.hitT = 0;
+    GEST.box.classList.remove('live', 'hit');
+    GEST.btn.querySelector('span').textContent = '开启手势';
+    GEST.btn.classList.remove('hidden');
+    setHint(phase);
+  }
+  document.getElementById('camStop').addEventListener('click', stopCamera);
 
   // 页面切到后台时关掉摄像头采集，回来再打开
   document.addEventListener('visibilitychange', function () {

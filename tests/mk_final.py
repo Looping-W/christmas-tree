@@ -19,8 +19,8 @@ s = s.replace('"three": "https://fastly.jsdelivr.net/npm/three@0.160.0/build/thr
               '"three": "./vendor/three.module.js"')
 s = s.replace('"three/addons/": "https://fastly.jsdelivr.net/npm/three@0.160.0/examples/jsm/"',
               '"three/addons/": "./vendor/addons/"')
-s = s.replace("const dt = Math.min(rawDt, 0.05);",
-              "const dt = Math.min(rawDt, 0.05) * (window.__dtMul || 1);")
+s = s.replace("const elapsed = clock.getDelta();",
+              "const elapsed = clock.getDelta() * (window.__dtMul || 1);")
 
 assert "./vendor/three.module.js" in s
 assert "./vendor/addons/" in s
@@ -140,9 +140,11 @@ DEBUG = u'''
     if (mode === 'click') {
       var cx = parseFloat(q.get('cx') || '900');
       var cy = parseFloat(q.get('cy') || '300');
-      renderer.domElement.dispatchEvent(new PointerEvent('pointerdown', {
-        clientX: cx, clientY: cy, button: 0, bubbles: true, cancelable: true
-      }));
+      for (const type of ['pointerdown', 'pointerup']) {
+        renderer.domElement.dispatchEvent(new PointerEvent(type, {
+          clientX: cx, clientY: cy, isPrimary: true, button: 0, bubbles: true, cancelable: true
+        }));
+      }
       var ct = parseFloat(q.get('t') || '0.45');
       window.__dbg.run(function (d) { rocket.update(d); }, ct);
       window.__dtMul = 0.0001;

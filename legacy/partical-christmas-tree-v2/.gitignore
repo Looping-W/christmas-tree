@@ -1,0 +1,19 @@
+# 构建产物（tests/ 里能重建）
+build/
+
+# Python
+__pycache__/
+*.pyc
+
+# 临时文件
+*.tmp
+*.log
+*.bak
+
+# 系统
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 本地文件
+docs/

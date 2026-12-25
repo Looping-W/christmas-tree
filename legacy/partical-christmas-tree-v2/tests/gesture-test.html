@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>手势功能 · 环境体检</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: #04060f; }
+  body {
+    font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    color: #cfe6ff;
+    padding: 28px 22px 60px;
+    background:
+      radial-gradient(900px 500px at 15% -10%, rgba(28, 92, 148, 0.35), transparent 70%),
+      radial-gradient(700px 420px at 90% 0%, rgba(120, 92, 30, 0.22), transparent 70%),
+      #04060f;
+  }
+  h1 { font-size: 17px; font-weight: 600; letter-spacing: 0.06em; margin: 0 0 6px; }
+  .sub { font-size: 12px; color: rgba(150, 186, 226, 0.62); margin-bottom: 20px; letter-spacing: 0.04em; }
+
+  .verdict {
+    display: flex; align-items: center; gap: 10px;
+    padding: 12px 16px; margin-bottom: 18px;
+    border-radius: 12px; font-size: 13px; line-height: 1.6;
+    border: 1px solid rgba(120, 190, 255, 0.22);
+    background: rgba(12, 26, 48, 0.6);
+    backdrop-filter: blur(10px);
+  }
+  .verdict .dot { width: 8px; height: 8px; border-radius: 50%; background: #58c8ff; box-shadow: 0 0 10px #58c8ff; flex: none; }
+  .verdict.ok { border-color: rgba(90, 214, 190, 0.4); }
+  .verdict.ok .dot { background: #4fe3bd; box-shadow: 0 0 10px #4fe3bd; }
+  .verdict.bad { border-color: rgba(255, 120, 120, 0.4); }
+  .verdict.bad .dot { background: #ff7a7a; box-shadow: 0 0 10px #ff7a7a; }
+
+  .list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 22px; }
+  .row {
+    display: grid; grid-template-columns: 22px 1fr; gap: 10px;
+    padding: 11px 14px; border-radius: 10px;
+    background: rgba(10, 20, 38, 0.55);
+    border: 1px solid rgba(120, 190, 255, 0.12);
+    font-size: 13px; line-height: 1.55;
+  }
+  .row .ic { font-size: 13px; line-height: 1.5; }
+  .row .nm { font-weight: 500; }
+  .row .dt { color: rgba(148, 184, 224, 0.7); font-size: 12px; word-break: break-all; margin-top: 2px; }
+  .row.ok .ic { color: #4fe3bd; }
+  .row.fail .ic { color: #ff7a7a; }
+  .row.run .ic { color: #ffcf6a; }
+  .row.warn .ic { color: #ffcf6a; }
+
+  .stage {
+    position: relative; width: 320px; max-width: 100%; aspect-ratio: 4 / 3;
+    border-radius: 14px; overflow: hidden; margin-bottom: 14px;
+    border: 1px solid rgba(120, 220, 255, 0.3);
+    box-shadow: 0 0 24px rgba(60, 190, 255, 0.16), inset 0 0 20px rgba(60, 190, 255, 0.06);
+    background: #060b16;
+  }
+  .stage video, .stage canvas {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    object-fit: cover;
+  }
+  .stage video { transform: scaleX(-1); }
+  .stage .badge {
+    position: absolute; left: 8px; bottom: 8px; z-index: 2;
+    font-size: 11px; letter-spacing: 0.1em; padding: 3px 9px; border-radius: 999px;
+    background: rgba(4, 12, 24, 0.72); border: 1px solid rgba(120, 220, 255, 0.26);
+    color: rgba(190, 226, 255, 0.9);
+  }
+  button {
+    font: inherit; font-size: 13px; letter-spacing: 0.08em;
+    padding: 10px 22px; border-radius: 999px; cursor: pointer;
+    color: #d6ecff; background: rgba(16, 40, 74, 0.75);
+    border: 1px solid rgba(120, 200, 255, 0.35);
+    transition: background 0.25s, border-color 0.25s;
+  }
+  button:hover { background: rgba(28, 66, 116, 0.85); border-color: rgba(150, 225, 255, 0.55); }
+  button:disabled { opacity: 0.45; cursor: default; }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+  .tip { font-size: 12px; color: rgba(150, 186, 226, 0.6); line-height: 1.7; }
+</style>
+</head>
+<body>
+
+<h1>手势功能 · 环境体检</h1>
+<div class="sub">检查这台机器 / 这个浏览器能不能跑「摄像头 + MediaPipe 双手识别」</div>
+
+<div class="verdict" id="verdict"><span class="dot"></span><span id="verdictTxt">正在逐项检测 …</span></div>
+
+<div class="list" id="list"></div>
+
+<div class="stage" id="stage">
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="overlay"></canvas>
+  <div class="badge" id="badge">未开启</div>
+</div>
+
+<div class="actions">
+  <button id="btnCam">1 · 开启摄像头</button>
+  <button id="btnMp">2 · 加载手势模型</button>
+</div>
+
+<div class="tip">
+  说明：第一项是浏览器能否拿到摄像头（这一步用 <code>file://</code> 打开最容易被拒）；<br>
+  第二项会真正下载 MediaPipe 的 wasm 与模型（约 8–12MB），成功后会实时框出你的手。
+</div>
+
+<script type="module">
+const MP_VER    = '0.10.14';
+const ESM_URL   = 'https://fastly.jsdelivr.net/npm/@mediapipe/tasks-vision@' + MP_VER;
+const WASM_BASE = ESM_URL + '/wasm';
+const MODEL_URLS = [
+  'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+  'https://cdn.jsdelivr.net/gh/google-ai-edge/mediapipe-samples@main/examples/hand_landmarker/js/hand_landmarker.task'
+];
+
+const listEl = document.getElementById('list');
+const verdictEl = document.getElementById('verdict');
+const verdictTxt = document.getElementById('verdictTxt');
+const video = document.getElementById('video');
+const overlay = document.getElementById('overlay');
+const badge = document.getElementById('badge');
+
+const rows = [];
+function row(name) {
+  const o = { name: name, state: 'run', detail: '检测中 …' };
+  rows.push(o);
+  paint();
+  return o;
+}
+function paint() {
+  listEl.innerHTML = '';
+  rows.forEach(function (o) {
+    const el = document.createElement('div');
+    el.className = 'row ' + o.state;
+    const ic = o.state === 'ok' ? '✓' : (o.state === 'fail' ? '✕' : (o.state === 'warn' ? '!' : '·'));
+    el.innerHTML = '<div class="ic">' + ic + '</div><div><div class="nm">' + o.name +
+      '</div><div class="dt">' + o.detail + '</div></div>';
+    listEl.appendChild(el);
+  });
+  const fails = rows.filter(function (r) { return r.state === 'fail'; }).length;
+  const runs = rows.filter(function (r) { return r.state === 'run'; }).length;
+  if (runs > 0) {
+    verdictEl.className = 'verdict';
+    verdictTxt.textContent = '正在逐项检测 …';
+  } else if (fails === 0) {
+    verdictEl.className = 'verdict ok';
+    verdictTxt.textContent = '环境完整可用，手势功能可以直接做。';
+  } else {
+    verdictEl.className = 'verdict bad';
+    verdictTxt.textContent = '有 ' + fails + ' 项没通过，见下面标红的两行，按提示处理即可。';
+  }
+}
+async function step(name, fn) {
+  const o = row(name);
+  try {
+    const d = await fn();
+    o.state = 'ok';
+    o.detail = d || '通过';
+  } catch (e) {
+    o.state = 'fail';
+    o.detail = (e && e.name ? e.name + ' · ' : '') + ((e && e.message) || String(e));
+  }
+  paint();
+  return o;
+}
+function fmtSize(n) {
+  return n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.round(n / 1024) + ' KB';
+}
+function withTimeout(p, ms, msg) {
+  return Promise.race([
+    p,
+    new Promise(function (_, rej) { setTimeout(function () { rej(new Error(msg || '超时')); }, ms); })
+  ]);
+}
+
+/* ---------- 1. 基础环境 ---------- */
+await step('安全上下文（isSecureContext）', async function () {
+  if (!window.isSecureContext) throw new Error('不是安全上下文，摄像头会被拒绝');
+  return '安全上下文 · 协议 ' + location.protocol;
+});
+
+await step('navigator.mediaDevices 是否存在', async function () {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    throw new Error('当前页面拿不到 mediaDevices（file:// 或老旧内核常见）');
+  }
+  return '存在';
+});
+
+await step('摄像头设备枚举', async function () {
+  const devs = await withTimeout(navigator.mediaDevices.enumerateDevices(), 4000, '枚举超时（浏览器在等摄像头授权）');
+  const cams = devs.filter(function (d) { return d.kind === 'videoinput'; });
+  if (!cams.length) throw new Error('没有检测到摄像头设备（未授权时也可能返回空，可先点下面的按钮再回来看）');
+  return '检测到 ' + cams.length + ' 个摄像头 · ' + cams.map(function (c) { return c.label || '(未授权无名称)'; }).join(', ');
+});
+
+/* ---------- 2. MediaPipe 资源可达 ---------- */
+await step('MediaPipe ESM 模块（jsDelivr）', async function () {
+  const mod = await withTimeout(import(/* @vite-ignore */ ESM_URL), 15000, '模块下载超时（网络不通或被拦截）');
+  if (!mod.FilesetResolver || !mod.HandLandmarker) throw new Error('模块里没有 HandLandmarker');
+  return '导入成功 · 版本 ' + MP_VER;
+});
+
+await step('MediaPipe wasm 文件', async function () {
+  const u = WASM_BASE + '/vision_wasm_internal.wasm';
+  const r = await withTimeout(fetch(u, { method: 'GET', headers: { Range: 'bytes=0-2047' } }), 15000, '下载超时');
+  if (!r.ok && r.status !== 206) throw new Error('HTTP ' + r.status);
+  const b = await r.arrayBuffer();
+  return 'HTTP ' + r.status + ' · 前 ' + b.byteLength + ' 字节可读';
+});
+
+await step('手部模型 .task 文件', async function () {
+  const errs = [];
+  for (let i = 0; i < MODEL_URLS.length; i++) {
+    try {
+      const r = await withTimeout(fetch(MODEL_URLS[i], { method: 'GET', headers: { Range: 'bytes=0-2047' } }), 15000, '下载超时');
+      if (!r.ok && r.status !== 206) throw new Error('HTTP ' + r.status);
+      const b = await r.arrayBuffer();
+      const len = r.headers.get('content-range') || String(b.byteLength);
+      return '源 ' + (i + 1) + ' 可用 · HTTP ' + r.status + ' · ' + len;
+    } catch (e) {
+      errs.push('源 ' + (i + 1) + ' ' + ((e && e.message) || e));
+    }
+  }
+  throw new Error(errs.join(' / '));
+});
+
+/* ---------- 3. 摄像头实拍 ---------- */
+const btnCam = document.getElementById('btnCam');
+const btnMp = document.getElementById('btnMp');
+let stream = null;
+
+btnCam.addEventListener('click', async function () {
+  const o = row('打开前置摄像头（getUserMedia）');
+  btnCam.disabled = true;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+      audio: false
+    });
+    video.srcObject = stream;
+    await video.play().catch(function () {});
+    const t = stream.getVideoTracks()[0];
+    const s = t.getSettings();
+    o.state = 'ok';
+    o.detail = (s.width || '?') + '×' + (s.height || '?') + ' · ' + (t.label || '摄像头') + ' · 可继续点第 2 步';
+    badge.textContent = '摄像头已开启';
+  } catch (e) {
+    o.state = 'fail';
+    const hint = e && e.name === 'NotAllowedError'
+      ? '被拒绝：可能是你在弹窗里点了"阻止"，也可能是当前页面来源（file://）不被允许'
+      : (e && e.name === 'NotFoundError' ? '没找到摄像头设备' :
+      (e && e.name === 'NotReadableError' ? '摄像头被别的程序占用（如会议软件/相机）' : ''));
+    o.detail = (e && e.name ? e.name + ' · ' : '') + ((e && e.message) || '') + (hint ? ' ｜ ' + hint : '');
+    btnCam.disabled = false;
+    badge.textContent = '摄像头未开启';
+  }
+  paint();
+});
+
+/* ---------- 4. 模型 + 实时识别 ---------- */
+let landmarker = null;
+btnMp.addEventListener('click', async function () {
+  const o = row('初始化 HandLandmarker（numHands: 2）');
+  btnMp.disabled = true;
+  try {
+    const mod = await import(/* @vite-ignore */ ESM_URL);
+    const vision = await mod.FilesetResolver.forVisionTasks(WASM_BASE);
+    let lastErr = null;
+    for (let i = 0; i < MODEL_URLS.length && !landmarker; i++) {
+      try {
+        landmarker = await mod.HandLandmarker.createFromOptions(vision, {
+          baseOptions: { modelAssetPath: MODEL_URLS[i], delegate: 'GPU' },
+          runningMode: 'VIDEO',
+          numHands: 2
+        });
+      } catch (e) {
+        lastErr = e;
+        landmarker = null;
+        try {
+          landmarker = await mod.HandLandmarker.createFromOptions(vision, {
+            baseOptions: { modelAssetPath: MODEL_URLS[i], delegate: 'CPU' },
+            runningMode: 'VIDEO',
+            numHands: 2
+          });
+        } catch (e2) { lastErr = e2; landmarker = null; }
+      }
+    }
+    if (!landmarker) throw lastErr || new Error('模型初始化失败');
+    o.state = 'ok';
+    o.detail = '初始化成功 · 可以比手势了（手放进下面画面里）';
+    btnMp.textContent = '模型已就绪';
+    startLoop();
+  } catch (e) {
+    o.state = 'fail';
+    o.detail = (e && e.name ? e.name + ' · ' : '') + ((e && e.message) || String(e));
+    btnMp.disabled = false;
+  }
+  paint();
+});
+
+/* ---------- 5. 实时绘制（也是小窗那段的原型） ---------- */
+const ctx = overlay.getContext('2d');
+const HAND_EDGES = [
+  [0,1],[1,2],[2,3],[3,4],
+  [0,5],[5,6],[6,7],[7,8],
+  [5,9],[9,10],[10,11],[11,12],
+  [9,13],[13,14],[14,15],[15,16],
+  [13,17],[17,18],[18,19],[19,20],[0,17]
+];
+
+function startLoop() {
+  if (!stream) { badge.textContent = '请先点「开启摄像头」'; return; }
+  const loop = function () {
+    if (!landmarker || video.readyState < 2) { requestAnimationFrame(loop); return; }
+    const w = overlay.width = video.videoWidth || 640;
+    const h = overlay.height = video.videoHeight || 480;
+    let res = null;
+    try { res = landmarker.detectForVideo(video, performance.now()); } catch (e) { res = null; }
+
+    ctx.clearRect(0, 0, w, h);
+    const hands = (res && res.landmarks) || [];
+    const labels = (res && res.handedness) || [];
+    for (let i = 0; i < hands.length; i++) {
+      const lm = hands[i];
+      // 镜像绘制：x 取反，和镜像后的视频对齐
+      const px = function (p) { return [(1 - p.x) * w, p.y * h]; };
+      ctx.lineWidth = Math.max(2, w * 0.005);
+      ctx.strokeStyle = 'rgba(90, 220, 255, 0.9)';
+      ctx.shadowColor = 'rgba(90, 220, 255, 0.85)';
+      ctx.shadowBlur = 10;
+      for (let e = 0; e < HAND_EDGES.length; e++) {
+        const a = px(lm[HAND_EDGES[e][0]]), b = px(lm[HAND_EDGES[e][1]]);
+        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+      }
+      for (let k = 0; k < lm.length; k++) {
+        const p = px(lm[k]);
+        ctx.beginPath();
+        ctx.arc(p[0], p[1], Math.max(2.5, w * 0.007), 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255, 220, 150, 0.95)';
+        ctx.fill();
+      }
+      ctx.shadowBlur = 0;
+      const lb = labels[i] && labels[i][0];
+      ctx.font = '600 ' + Math.round(w * 0.032) + 'px system-ui';
+      ctx.fillStyle = 'rgba(200, 240, 255, 0.95)';
+      const p0 = px(lm[0]);
+      ctx.fillText((lb ? lb.categoryName + ' ' : '') + Math.round((lb ? lb.score : 0) * 100) + '%', p0[0] + 10, p0[1] + 10);
+    }
+    badge.textContent = hands.length ? ('识别到 ' + hands.length + ' 只手') : '等待手进入画面';
+    requestAnimationFrame(loop);
+  };
+  loop();
+}
+
+paint();
+</script>
+</body>
+</html>

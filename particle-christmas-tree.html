@@ -227,6 +227,25 @@
   .pill.on .sw { background: rgba(120, 210, 255, 0.50); border-color: rgba(190, 232, 255, 0.62); }
   .pill.on .sw i { transform: translateX(14px); background: #ffffff; }
 
+  /* 音乐开关与选曲共用轮廓，曲序始终可见。 */
+  .player {
+    border: 1px solid rgba(140, 200, 255, .26);
+    border-radius: 17px;
+    background: rgba(12, 24, 48, .55);
+    backdrop-filter: blur(8px);
+    overflow: hidden;
+  }
+  .player .pill { background: none; border: 0; border-radius: 0; }
+  .transport { display: flex; align-items: center; border-top: 1px solid rgba(140, 200, 255, .16); }
+  .transport button {
+    flex: 1; height: 34px; display: grid; place-items: center;
+    padding: 0; border: 0; cursor: pointer; background: none; color: #cee8ff;
+  }
+  .transport svg { width: 15px; height: 15px; }
+  .player button:hover { background: rgba(60, 112, 174, .3); color: #ffe6a2; }
+  .transport span { font-size: 11px; font-variant-numeric: tabular-nums; color: #9bbad6; }
+  .transport b { font-weight: 500; color: #ffe6a2; }
+
   /* 正在放的曲目：挂在控制列下沿，右对齐，自己淡走 */
   .track {
     position: absolute;
@@ -290,10 +309,6 @@
     font-size: 11px; letter-spacing: 0.02em;
   }
   .legend .g svg { width: 13px; height: 13px; flex: none; }
-  .legend .g .sd {
-    font-style: normal; font-size: 9.5px; letter-spacing: 0; margin-left: -2px;
-    color: rgba(206, 232, 255, 0.46);
-  }
   .legend .row.dim { opacity: 0.38; }        /* 当前阶段用不上的手势 */
   @media (max-width: 720px) {
     .legend { right: 10px; bottom: calc(58px + env(safe-area-inset-bottom, 0px)); padding: 7px 9px; font-size: 10px; line-height: 1.6; }
@@ -446,12 +461,22 @@
         <span class="sw" aria-hidden="true"><i></i></span>
       </button>
     </div>
-    <div class="trow">
+    <div class="player" role="group" aria-label="音乐播放器">
       <button id="musBtn" class="pill on" type="button" aria-pressed="true" title="音乐 开 / 关">
         <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M212.92,17.69a8,8,0,0,0-6.86-1.45l-128,32A8,8,0,0,0,72,56V166.08A36,36,0,1,0,88,196V110.25l112-28v51.83A36,36,0,1,0,216,164V24A8,8,0,0,0,212.92,17.69ZM52,216a20,20,0,1,1,20-20A20,20,0,0,1,52,216ZM88,93.75V62.25l112-28v31.5ZM180,184a20,20,0,1,1,20-20A20,20,0,0,1,180,184Z"/></svg>
         <span class="lbl">音乐</span>
         <span class="sw" aria-hidden="true"><i></i></span>
       </button>
+      <div class="transport">
+        <!-- Phosphor Icons · SkipBack / SkipForward (fill), MIT -->
+        <button id="prevTrack" type="button" title="上一首" aria-label="上一首">
+          <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M208,47.88V208.12a16,16,0,0,1-24.43,13.43L64,146.77V216a8,8,0,0,1-16,0V40a8,8,0,0,1,16,0v69.23L183.57,34.45A15.95,15.95,0,0,1,208,47.88Z"/></svg>
+        </button>
+        <span><b id="trackNo">01</b> / 04</span>
+        <button id="nextTrack" type="button" title="下一首" aria-label="下一首">
+          <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M208,40V216a8,8,0,0,1-16,0V146.77L72.43,221.55A15.95,15.95,0,0,1,48,208.12V47.88A15.95,15.95,0,0,1,72.43,34.45L192,109.23V40a8,8,0,0,1,16,0Z"/></svg>
+        </button>
+      </div>
     </div>
     <div class="trow hidden" id="snowRow" inert>
       <button id="snowBtn" class="pill" type="button" aria-pressed="false" title="飘雪 开 / 关">
@@ -489,13 +514,12 @@
   <div id="sysNote" class="sysnote" role="status" aria-live="polite"></div>
 
   <div id="legend" class="legend">
-    <div class="row" data-ph="STANDBY"><span class="g"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M196,88a27.86,27.86,0,0,0-13.35,3.39A28,28,0,0,0,144,74.7V44a28,28,0,0,0-56,0v80l-3.82-6.13A28,28,0,0,0,35.73,146l4.67,8.23C74.81,214.89,89.05,240,136,240a88.1,88.1,0,0,0,88-88V116A28,28,0,0,0,196,88Zm12,64a72.08,72.08,0,0,1-72,72c-37.63,0-47.84-18-81.68-77.68l-4.69-8.27,0-.05A12,12,0,0,1,54,121.61a11.88,11.88,0,0,1,6-1.6,12,12,0,0,1,10.41,6,1.76,1.76,0,0,0,.14.23l18.67,30A8,8,0,0,0,104,152V44a12,12,0,0,1,24,0v68a8,8,0,0,0,16,0V100a12,12,0,0,1,24,0v20a8,8,0,0,0,16,0v-4a12,12,0,0,1,24,0Z"/></svg>单指</span><span>点亮 · 汇聚成树</span></div>
-    <div class="row" data-ph="TREE"><span class="g"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M234,80.12A24,24,0,0,0,216,72H160V56a40,40,0,0,0-40-40,8,8,0,0,0-7.16,4.42L75.06,96H32a16,16,0,0,0-16,16v88a16,16,0,0,0,16,16H204a24,24,0,0,0,23.82-21l12-96A24,24,0,0,0,234,80.12ZM32,112H72v88H32ZM223.94,97l-12,96a8,8,0,0,1-7.94,7H88V105.89l36.71-73.43A24,24,0,0,1,144,56V80a8,8,0,0,0,8,8h64a8,8,0,0,1,7.94,9Z"/></svg>竖拇指<i class="sd">右</i></span><span>彩色烟花</span></div>
-    <div class="row" data-ph="TREE"><span class="g"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M212.24,30A28,28,0,0,0,161,36.77L148,85.09,135.05,36.77A28,28,0,1,0,81,51.26l9.38,35-8.73-1.68A28,28,0,0,0,56.8,132.38,27.86,27.86,0,0,0,48,152.87V160a80,80,0,0,0,80,80h.61c43.78-.33,79.39-36.62,79.39-80.9v-3.34a55.88,55.88,0,0,0-11.77-34.27L215,51.26A27.8,27.8,0,0,0,212.24,30ZM97.61,38a12,12,0,0,1,22,2.9l14.77,55.15a28,28,0,0,0-14,4.77,2.26,2.26,0,0,0-.16-.26A27.65,27.65,0,0,0,108,90.35L96.42,47.12A11.94,11.94,0,0,1,97.61,38Zm-33.36,71.6a12,12,0,0,1,14.25-9.34l20.71,4a12,12,0,0,1,9.36,14.16,12,12,0,0,1-14.25,9.34l-20.75-4a12,12,0,0,1-9.32-14.15Zm0,40.72a12,12,0,0,1,14-9.37l10.11,2a12,12,0,0,1,9.36,14.15,12,12,0,0,1-14.2,9.35l-10-2a12,12,0,0,1-9.34-14.16ZM192,159.1c0,35.53-28.49,64.64-63.5,64.9a64.08,64.08,0,0,1-61.56-44.78,30.74,30.74,0,0,0,3.48.95h0l10,2a28.33,28.33,0,0,0,5.61.57,28,28,0,0,0,24.16-42.14c.79-.43,1.57-.89,2.32-1.4l.16.26a27.82,27.82,0,0,0,17.78,12l6.32,1.26a36,36,0,0,0,9.53,32.49A8,8,0,0,0,157.71,174a20,20,0,0,1-3.31-23.51,8,8,0,0,0-5.46-11.66l-15.34-3.07a12,12,0,0,1-9.35-14.15h0a12,12,0,0,1,14.18-9.35l21.41,4.28A40.1,40.1,0,0,1,192,155.76Zm7.59-112-16.62,62a55.55,55.55,0,0,0-20-8.28l-2.5-.5L176.4,40.91a12,12,0,1,1,23.18,6.21Z"/></svg>二指<i class="sd">右</i></span><span>金色流光</span></div>
-    <div class="row" data-ph="TREE"><span class="g"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M188,88a27.75,27.75,0,0,0-12,2.71V60a28,28,0,0,0-41.36-24.6A28,28,0,0,0,80,44v6.71A27.75,27.75,0,0,0,68,48,28,28,0,0,0,40,76v76a88,88,0,0,0,176,0V116A28,28,0,0,0,188,88Zm12,64a72,72,0,0,1-144,0V76a12,12,0,0,1,24,0v44a8,8,0,0,0,16,0V44a12,12,0,0,1,24,0v68a8,8,0,0,0,16,0V60a12,12,0,0,1,24,0v68.67A48.08,48.08,0,0,0,120,176a8,8,0,0,0,16,0,32,32,0,0,1,32-32,8,8,0,0,0,8-8V116a12,12,0,0,1,24,0Z"/></svg>张开<i class="sd">右</i></span><span>炸开成星尘</span></div>
+    <div class="row" data-ph="STANDBY,TREE"><span class="g"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M196,88a27.86,27.86,0,0,0-13.35,3.39A28,28,0,0,0,144,74.7V44a28,28,0,0,0-56,0v80l-3.82-6.13A28,28,0,0,0,35.73,146l4.67,8.23C74.81,214.89,89.05,240,136,240a88.1,88.1,0,0,0,88-88V116A28,28,0,0,0,196,88Zm12,64a72.08,72.08,0,0,1-72,72c-37.63,0-47.84-18-81.68-77.68l-4.69-8.27,0-.05A12,12,0,0,1,54,121.61a11.88,11.88,0,0,1,6-1.6,12,12,0,0,1,10.41,6,1.76,1.76,0,0,0,.14.23l18.67,30A8,8,0,0,0,104,152V44a12,12,0,0,1,24,0v68a8,8,0,0,0,16,0V100a12,12,0,0,1,24,0v20a8,8,0,0,0,16,0v-4a12,12,0,0,1,24,0Z"/></svg>食指</span><span id="pointAction">点亮 · 汇聚成树</span></div>
+    <div class="row" data-ph="TREE"><span class="g"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M234,80.12A24,24,0,0,0,216,72H160V56a40,40,0,0,0-40-40,8,8,0,0,0-7.16,4.42L75.06,96H32a16,16,0,0,0-16,16v88a16,16,0,0,0,16,16H204a24,24,0,0,0,23.82-21l12-96A24,24,0,0,0,234,80.12ZM32,112H72v88H32ZM223.94,97l-12,96a8,8,0,0,1-7.94,7H88V105.89l36.71-73.43A24,24,0,0,1,144,56V80a8,8,0,0,0,8,8h64a8,8,0,0,1,7.94,9Z"/></svg>竖拇指</span><span>连放烟花</span></div>
+    <div class="row" data-ph="TREE"><span class="g"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M212.24,30A28,28,0,0,0,161,36.77L148,85.09,135.05,36.77A28,28,0,1,0,81,51.26l9.38,35-8.73-1.68A28,28,0,0,0,56.8,132.38,27.86,27.86,0,0,0,48,152.87V160a80,80,0,0,0,80,80h.61c43.78-.33,79.39-36.62,79.39-80.9v-3.34a55.88,55.88,0,0,0-11.77-34.27L215,51.26A27.8,27.8,0,0,0,212.24,30ZM97.61,38a12,12,0,0,1,22,2.9l14.77,55.15a28,28,0,0,0-14,4.77,2.26,2.26,0,0,0-.16-.26A27.65,27.65,0,0,0,108,90.35L96.42,47.12A11.94,11.94,0,0,1,97.61,38Zm-33.36,71.6a12,12,0,0,1,14.25-9.34l20.71,4a12,12,0,0,1,9.36,14.16,12,12,0,0,1-14.25,9.34l-20.75-4a12,12,0,0,1-9.32-14.15Zm0,40.72a12,12,0,0,1,14-9.37l10.11,2a12,12,0,0,1,9.36,14.15,12,12,0,0,1-14.2,9.35l-10-2a12,12,0,0,1-9.34-14.16ZM192,159.1c0,35.53-28.49,64.64-63.5,64.9a64.08,64.08,0,0,1-61.56-44.78,30.74,30.74,0,0,0,3.48.95h0l10,2a28.33,28.33,0,0,0,5.61.57,28,28,0,0,0,24.16-42.14c.79-.43,1.57-.89,2.32-1.4l.16.26a27.82,27.82,0,0,0,17.78,12l6.32,1.26a36,36,0,0,0,9.53,32.49A8,8,0,0,0,157.71,174a20,20,0,0,1-3.31-23.51,8,8,0,0,0-5.46-11.66l-15.34-3.07a12,12,0,0,1-9.35-14.15h0a12,12,0,0,1,14.18-9.35l21.41,4.28A40.1,40.1,0,0,1,192,155.76Zm7.59-112-16.62,62a55.55,55.55,0,0,0-20-8.28l-2.5-.5L176.4,40.91a12,12,0,1,1,23.18,6.21Z"/></svg>二指</span><span>金色流光</span></div>
+    <div class="row" data-ph="TREE"><span class="g"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M188,88a27.75,27.75,0,0,0-12,2.71V60a28,28,0,0,0-41.36-24.6A28,28,0,0,0,80,44v6.71A27.75,27.75,0,0,0,68,48,28,28,0,0,0,40,76v76a88,88,0,0,0,176,0V116A28,28,0,0,0,188,88Zm12,64a72,72,0,0,1-144,0V76a12,12,0,0,1,24,0v44a8,8,0,0,0,16,0V44a12,12,0,0,1,24,0v68a8,8,0,0,0,16,0V60a12,12,0,0,1,24,0v68.67A48.08,48.08,0,0,0,120,176a8,8,0,0,0,16,0,32,32,0,0,1,32-32,8,8,0,0,0,8-8V116a12,12,0,0,1,24,0Z"/></svg>张开</span><span>炸开成星尘</span></div>
     <div class="row" data-ph="BURST"><span class="g"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M200,80H184V64a32,32,0,0,0-56-21.13A32,32,0,0,0,72.21,60.42,32,32,0,0,0,24,88v40a104,104,0,0,0,208,0V112A32,32,0,0,0,200,80ZM152,48a16,16,0,0,1,16,16V80H136V64A16,16,0,0,1,152,48ZM88,64a16,16,0,0,1,32,0v40a16,16,0,0,1-32,0ZM40,88a16,16,0,0,1,32,0v16a16,16,0,0,1-32,0Zm176,40a88,88,0,0,1-175.92,3.75A31.93,31.93,0,0,0,80,125.13a31.93,31.93,0,0,0,44.58,3.35,32.21,32.21,0,0,0,11.8,11.44A47.88,47.88,0,0,0,120,176a8,8,0,0,0,16,0,32,32,0,0,1,32-32,8,8,0,0,0,0-16H152a16,16,0,0,1-16-16V96h64a16,16,0,0,1,16,16Z"/></svg>握拳</span><span>收回成树</span></div>
-    <div class="row" data-ph="TREE,BURST"><span class="g"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M188,80a27.79,27.79,0,0,0-13.36,3.4,28,28,0,0,0-46.64-11A28,28,0,0,0,80,92v20H68a28,28,0,0,0-28,28v12a88,88,0,0,0,176,0V108A28,28,0,0,0,188,80Zm12,72a72,72,0,0,1-144,0V140a12,12,0,0,1,12-12H80v24a8,8,0,0,0,16,0V92a12,12,0,0,1,24,0v28a8,8,0,0,0,16,0V92a12,12,0,0,1,24,0v28a8,8,0,0,0,16,0V108a12,12,0,0,1,24,0Z"/></svg>捏合<i class="sd">右</i></span><span>飘雪 开 / 关</span></div>
-    <div class="row" data-ph="TREE"><span class="g">双手合十</span><span>许个愿</span></div>
+    <div class="row" data-ph="TREE,BURST"><span class="g"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M188,80a27.79,27.79,0,0,0-13.36,3.4,28,28,0,0,0-46.64-11A28,28,0,0,0,80,92v20H68a28,28,0,0,0-28,28v12a88,88,0,0,0,176,0V108A28,28,0,0,0,188,80Zm12,72a72,72,0,0,1-144,0V140a12,12,0,0,1,12-12H80v24a8,8,0,0,0,16,0V92a12,12,0,0,1,24,0v28a8,8,0,0,0,16,0V92a12,12,0,0,1,24,0v28a8,8,0,0,0,16,0V108a12,12,0,0,1,24,0Z"/></svg>捏合</span><span>飘雪 开 / 关</span></div>
   </div>
   <div class="loader" id="loader">正在点亮这棵树 …</div>
 
@@ -572,14 +596,14 @@
     seaSpring: 1.15,       // 星海引导力（把团块拉散成星海）
     seaDamp: 1.6,
     seaSpin: 0.055,        // 星海整体旋转（弧度/秒）
-    // 爆裂悬浮（右手张开 → 悬浮 → 握拳收回）
+    // 爆裂悬浮（张开 → 悬浮 → 握拳收回）
     burstOut: 0.50,        // 向外冲出的时长
     burstSpring: 0.80,     // 悬浮时把粒子拉回"炸开位"的引导力
     burstDamp: 2.0,
     burstSpin: 0.075,      // 悬浮云团整体旋转（弧度/秒）
     regroupDur: 1.45,      // 握拳收回成树的总时长
     regroupSwirl: 0.85,    // 收回时绕树轴的圈数
-    // 金色流光（右手二指）：沿彩灯螺旋从树底爬到树顶
+    // 金色流光（二指）：沿彩灯螺旋从树底爬到树顶
     cometDur: 1.45,
     cometTail: 0.26        // 尾巴长度（占整条路径的比例）
   };
@@ -1070,6 +1094,8 @@
     function load(i) {
       if (dead) return;
       idx = ((i % TRACKS.length) + TRACKS.length) % TRACKS.length;
+      document.getElementById('trackNo').textContent = String(idx + 1).padStart(2, '0');
+      showTitle();
       ensure().src = TRACKS[idx].file;
       tryPlay();
     }
@@ -1131,6 +1157,7 @@
         else if (p === 'REGROUP') { want = true;  target = VOL;            tau = 0.30; }
         else if (p === 'RESET')   { want = true;  target = 0;              tau = 0.45; }
       },
+      previous: function () { load(idx - 1); },
       next: function () { load(idx + 1); },
       suspend: function () { if (audio && !audio.paused) audio.pause(); },
       resume: function () { tryPlay(); }
@@ -2586,7 +2613,7 @@
   })();
   scene.add(burst.object);
 
-  /* ---------- 07-8 金色流光（右手二指）：一道金光沿彩灯螺旋从树底绕到树顶 ---------- */
+  /* ---------- 07-8 金色流光（二指）：一道金光沿彩灯螺旋从树底绕到树顶 ---------- */
   const comet = (function () {
     const PER  = IS_MOBILE ? 70 : 110;         // 每道流光的粒子数
     const SLOT = 2;                            // 同时最多两道（第二次触发不会切断上一道的尾巴）
@@ -3003,7 +3030,7 @@
   let bloomAttack = 0.35;      // 渐起耗时（秒）
   let bloomCur = QUALITY.bloom.strength * 0.72;
   let groundOp = 0.85;         // 底部银白粒子带透明度（平滑过渡）
-  let snowForce = false;       // 飘雪开关：默认关闭；右手捏合切换 开 / 关
+  let snowForce = false;       // 飘雪开关：默认关闭；捏合切换 开 / 关
   let snowOp = 0;              // 雪的实际透明度（平滑过渡）
   let burstElapsed = 0;        // BURST 阶段已运行时间
   let regroupElapsed = 0;      // REGROUP 阶段已运行时间
@@ -3054,6 +3081,7 @@
   // 许愿沿用 TREE 的自转、极光和音乐，单独控制镜头、星星与祝福。
   let wish = null;
   const skipWish = document.getElementById('skipWish');
+  const wishHoldMs = 1500;
   let starHover = false, starCharge = 0, starGlow = 0;
   const chargeDust = createPoints(IS_MOBILE ? 72 : 120, d => {
     for (let i = 0; i < d.count; i++) {
@@ -3068,11 +3096,13 @@
   function updateStarFeedback(dt) {
     const enabled = phase === PHASE.TREE && !wish;
     const holdingStar = enabled && press && press.star;
-    const amount = holdingStar ? clamp01((performance.now() - press.started) / 1500) : 0;
-    const prayer = holding === 'prayer' && latched !== 'prayer' ? clamp01(heldMs / holdMs.prayer) : 0;
-    const target = enabled ? Math.max(amount, prayer) : 0;
+    const amount = holdingStar ? clamp01((performance.now() - press.started) / wishHoldMs) : 0;
+    const pointing = enabled && holding === 'point' && latched !== 'point';
+    const pullIn = pointing ? clamp01((heldMs - 500) / (wishHoldMs - 500)) : 0;
+    const target = enabled ? Math.max(amount, pullIn) : 0;
     starCharge += (target - starCharge) * (1 - Math.exp(-dt * (target > starCharge ? 15 : 6)));
-    starGlow += ((enabled && starHover ? 1 : 0) - starGlow) * (1 - Math.exp(-dt * 8));
+    const glow = pointing ? 1 + .5 * Math.sin(time * 7) : enabled && starHover ? 1 : 0;
+    starGlow += (glow - starGlow) * (1 - Math.exp(-dt * 8));
     chargeDust.object.visible = enabled && starCharge > .005;
     if (!chargeDust.object.visible) return;
     const d = chargeDust.data;
@@ -3316,7 +3346,7 @@
     // 手势开启后，在待机 / 成树 / 炸开三个阶段补一句手势提示
     if (GEST_ON()) {
       if (p === PHASE.STANDBY)      txt = '伸出食指，点亮这片星海';
-      else if (p === PHASE.TREE)    txt = '右手张开，散作星尘 · 双手合十许愿';
+      else if (p === PHASE.TREE)    txt = '伸出食指，向星星许个愿吧';
       else if (p === PHASE.BURST)   txt = '握拳，让星光归来';
     }
     if (wish) txt = '';
@@ -3339,6 +3369,7 @@
         (p === PHASE.STANDBY || p === PHASE.TREE || p === PHASE.BURST);
       legendEl.classList.toggle('show', usable);
       if (usable) {
+        document.getElementById('pointAction').textContent = p === PHASE.STANDBY ? '点亮 · 汇聚成树' : '朝上 1.5 秒许愿';
         const rows = legendEl.querySelectorAll('.row');
         for (let i = 0; i < rows.length; i++) {
           const tag = rows[i].getAttribute('data-ph') || '';
@@ -3616,7 +3647,7 @@
     return true;
   }
 
-  // 树体周围放一束彩色烟花（右手竖拇指）：随机选个目标点，火箭从地面升上去炸开
+  // 树体周围放一束彩色烟花（竖拇指）：随机选个目标点，火箭从地面升上去炸开
   function actionFirework() {
     if (phase !== PHASE.TREE) return false;
     launchFirework(new THREE.Vector3(
@@ -3627,7 +3658,7 @@
     return true;
   }
 
-  // 金色流光：一道金光沿彩灯螺旋从树底绕到树顶（右手二指）
+  // 金色流光：一道金光沿彩灯螺旋从树底绕到树顶（二指）
   function actionComet() {
     const now = performance.now();
     if (wish || phase !== PHASE.TREE || now - GEST.last.comet < GAP.comet) return false;
@@ -3725,7 +3756,7 @@
     press.star = region === 'star';
     if (press.star) {
       press.started = performance.now();
-      press.timer = setTimeout(startWish, 1500);
+      press.timer = setTimeout(startWish, wishHoldMs);
     } else if (region === 'tree') {
       press.timer = setTimeout(actionBurstToSea, 550);
     }
@@ -3780,6 +3811,8 @@
 
   // 音乐开关（控制列第二行）。跟音效各管各的：关掉音乐，音效照响
   const musBtn = document.getElementById('musBtn');
+  document.getElementById('prevTrack').addEventListener('click', MUSIC.previous);
+  document.getElementById('nextTrack').addEventListener('click', MUSIC.next);
   if (musBtn) {
     musBtn.addEventListener('click', function (e) {
       e.stopPropagation();
@@ -4286,7 +4319,7 @@
     starHalo.scale.setScalar(2.5 * (1 + 0.05 * Math.sin(time * 1.6) + kick * 0.8));
     starHalo.material.opacity = starOp * (phase === PHASE.STANDBY ? 0.34 : 0.26 + starGlow * .07 + starCharge * .16);
 
-    // 雪花：默认不飘；右手拇指食指捏合一下开，再捏一下关
+    // 雪花：默认不飘；拇指食指捏合一下开，再捏一下关
     const snowTarget = snowForce ? 0.98 : 0;
     snowOp += (snowTarget - snowOp) * Math.min(1, dt * 1.8);
     snow.material.uniforms.uOpacity.value = snowOp;
@@ -4344,13 +4377,12 @@
 
   /* ==========================================================================
      11 手势控制（MediaPipe HandLandmarker · numHands: 2）
-        · 单指（任一手）        STANDBY 时汇聚成树
-        · 右手拇指+食指捏合     飘雪 开 / 关（默认关）
-        · 左手食指+中指并拢     TREE 时放一束彩色烟花
-        · 右手食指+中指并拢     TREE 时放一道金色流光（沿彩灯螺旋爬到树顶）
-        · 右手五指张开          TREE 时把树炸开成悬浮星尘
-        · 握拳（任一手）        BURST 时把星尘收回成树
-     优先级：右手捏合 > 右手二指 > 右手张开 > 左手二指 > 单指 > 握拳
+        · 食指             STANDBY 时汇聚成树，TREE 时朝上保持 1.5 秒许愿
+        · 拇指+食指捏合    飘雪 开 / 关（默认关）
+        · 竖拇指           TREE 时持续放烟花
+        · 食指+中指并拢    TREE 时放一道金色流光（沿彩灯螺旋爬到树顶）
+        · 五指张开         TREE 时把树炸开成悬浮星尘
+        · 握拳             BURST 时把星尘收回成树
      ========================================================================== */
   const MP_URL   = 'https://fastly.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
   const MP_WASM  = MP_URL + '/wasm';
@@ -4402,7 +4434,7 @@
     every: 1000 / 18,                    // 识别频率约 18fps（掉帧时会自动降档，见 PERF）
     last: { summon: 0, fire: 0, comet: -Infinity, burst: 0, regroup: 0, snow: 0 },
     muteAll: 0,                          // 捏合触发后的全局手势屏蔽（毫秒时间戳）
-    mutePalm: 0,                         // 右手二指触发后对"五指张开"的屏蔽
+    mutePalm: 0,                         // 二指触发后对"五指张开"的屏蔽
     resumeAt: 0,                         // 拖拽小窗后，暂停识别到这个时间点为止
     hands: 0,
     hitT: 0
@@ -4525,14 +4557,15 @@
     [9,13],[13,14],[14,15],[15,16],
     [13,17],[17,18],[18,19],[19,20],[0,17]
   ];
-  const HAND_FLIP = false;    // 若发现左右手判反，把它改成 true 即可
+  const gesturePriority = ['pinch', 'two', 'palm', 'thumb', 'point', 'fist'];
+  const poseName = { pinch: '捏合', two: '二指', palm: '张开', thumb: '竖拇指', point: '食指', fist: '握拳' };
 
   // 以有效视频样本的时间差计时，降帧时保持相同的动作时长。
-  const holdMs = { point: 280, pinch: 225, twoR: 225, palm: 335, thumb: 225, fist: 225, prayer: 1000 };
-  const gestureAction = { point: 'summon', pinch: 'snow', twoR: 'comet', palm: 'burst', thumb: 'fire', fist: 'regroup' };
+  const holdMs = { point: 280, pinch: 225, two: 225, palm: 335, thumb: 225, fist: 225 };
+  const gestureAction = { point: 'summon', pinch: 'snow', two: 'comet', palm: 'burst', thumb: 'fire', fist: 'regroup' };
   function gestureLive(name) {
     if (phase === PHASE.STANDBY) return name === 'point';
-    if (phase === PHASE.TREE) return name !== 'point' && name !== 'fist' && name !== 'pair';
+    if (phase === PHASE.TREE) return name !== 'fist';
     return phase === PHASE.BURST && (name === 'fist' || name === 'pinch');
   }
   function setProg(k) {
@@ -4597,12 +4630,6 @@
       }
     }
     return '';
-  }
-
-  function sideOf(label) {
-    if (!label) return '';
-    const isLeft = (label === 'Left');
-    return (isLeft !== HAND_FLIP) ? 'L' : 'R';
   }
 
   // 骨架绘制：x 取反，与 CSS 镜像后的视频对齐
@@ -4680,19 +4707,6 @@
     return GEST_LABEL[kind];
   }
 
-  // 合十时两掌靠拢、手指朝上。用掌长归一化，允许侧面视角下的遮挡。
-  function palmsTogether(a, b, aspect) {
-    const gap = (v, w) => Math.hypot((v.x - w.x) * aspect, v.y - w.y);
-    const size = (gap(a[0], a[9]) + gap(b[0], b[9])) * 0.5;
-    if (size < 0.035 || gap(a[0], b[0]) > 1.1 * size || gap(a[9], b[9]) > 0.8 * size) return false;
-    let aligned = 0;
-    for (const tip of [8, 12, 16, 20]) {
-      if (a[tip].y < a[9].y - size * 0.38 && b[tip].y < b[9].y - size * 0.38 &&
-          gap(a[tip], b[tip]) < size * 0.62) aligned++;
-    }
-    return aligned >= 3;
-  }
-
   let videoFrame = -1;
   let holding = '', heldMs = 0, lastSample = 0, missingSince = 0;
   let latched = '';
@@ -4727,23 +4741,27 @@
     missingSince = 0;
     lastSample = now;
     if (latched !== pose) latched = '';
+    // 点亮和许愿共用同一个锁，持续举着食指不会在成树后再触发一次。
     if (wish || !gestureLive(pose) || latched === pose) {
+      heldMs = 0;
       setProg(0);
       return '';
     }
-    setProg(heldMs / holdMs[pose]);
-    if (heldMs < holdMs[pose]) return '';
-    if (now < GEST.muteAll && pose !== 'prayer') return '';
-    if (pose === 'prayer') {
+    const wishing = pose === 'point' && phase === PHASE.TREE;
+    const duration = wishing ? wishHoldMs : holdMs[pose];
+    setProg(heldMs / duration);
+    if (heldMs < duration || now < GEST.muteAll) return '';
+    if (wishing) {
       latched = pose;
       startWish();
       return '星愿时刻';
     }
     const fired = fireGesture(gestureAction[pose], now);
     if (fired) {
-      latched = pose;
+      // 竖拇指保持时按 GAP.fire 连放，其他动作需松手后再触发。
+      if (pose !== 'thumb') latched = pose;
       if (pose === 'pinch') GEST.muteAll = now + 700;
-      if (pose === 'twoR') GEST.mutePalm = now + 600;
+      if (pose === 'two') GEST.mutePalm = now + 600;
     }
     return fired;
   }
@@ -4766,42 +4784,33 @@
     drawHands(res);
 
     const hands = (res && res.landmarks) || [];
-    const hs    = (res && res.handedness) || [];
     GEST.hands = hands.length;
     if (GEST.hitT && now >= GEST.hitT) {
       GEST.hitT = 0;
       GEST.box.classList.remove('hit');
     }
-    if (hands.length === 2 && phase === PHASE.TREE) {
-      const together = palmsTogether(hands[0], hands[1], GEST.video.videoWidth / GEST.video.videoHeight || 1);
-      const result = acceptGesture(together ? 'prayer' : 'pair', now);
-      GEST.tag.textContent = wish ? '星愿时刻' : result || '双手合十 · 许个愿';
-      GEST.muteAll = now + 350;
-      return;
-    }
 
-    let point = false, twoR = false, palmR = false, thumbR = false, fist = false, pinchR = false;
-    const names = [];
-    for (let i = 0; i < hands.length; i++) {
-      const g = classifyHand(hands[i]);
-      const side = sideOf(hs[i] && hs[i][0] && hs[i][0].categoryName);
-      const sideCn = (side === 'L') ? '左' : '右';
-      if (g === 'point')       { point = true; names.push(sideCn + '手·单指'); }
-      else if (g === 'pinch')  { names.push(sideCn + '手·捏合'); if (side === 'R') pinchR = true; }
-      else if (g === 'fist')   { fist = true; names.push(sideCn + '手·握拳'); }
-      else if (g === 'thumb')  { names.push(sideCn + '手·竖拇指'); if (side === 'R') thumbR = true; }
-      else if (g === 'two') {
-        if (side === 'R') twoR = true;
-        names.push(sideCn + '手·二指');
+    const poses = [];
+    let hint = '等待手进入画面';
+    for (const hand of hands) {
+      const g = classifyHand(hand);
+      if (!g) continue;
+      if (g === 'point' && phase === PHASE.TREE && hand[5].y - hand[8].y <= .4 * vdist(hand[5], hand[8])) {
+        hint = '请将食指朝上';
+        continue;
       }
-      else if (g === 'palm' && side === 'R') { palmR = true; names.push('右手·张开'); }
+      poses.push(g);
     }
 
-    const pose = pinchR ? 'pinch' : twoR ? 'twoR' : palmR ? 'palm' :
-      thumbR ? 'thumb' : point ? 'point' : fist ? 'fist' : '';
+    // 双手同时入镜时只响应一个动作，优先选当前阶段可用的手势。
+    const pose = gesturePriority.find(g => poses.includes(g) && gestureLive(g)) || poses[0] || '';
+    if (pose) hint = poseName[pose];
+    if (pose === 'point' && phase === PHASE.TREE) {
+      hint = latched === 'point' ? '放下食指再举起' : '保持食指朝上';
+    }
     const blocked = now < GEST.muteAll || (pose === 'palm' && now < GEST.mutePalm);
     const fired = acceptGesture(blocked && pose !== holding ? '' : pose, now);
-    GEST.tag.textContent = wish ? '星愿时刻' : fired || names.join(' · ') || '等待手进入画面';
+    GEST.tag.textContent = wish ? '星愿时刻' : fired || hint;
   }
 
   GEST.btn.addEventListener('click', async function () {

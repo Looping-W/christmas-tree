@@ -14,6 +14,7 @@ OUT = os.path.join(ROOT, "build", "tree-final.html")
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 
 s = io.open(SRC, encoding="utf-8").read()
+s = s.replace("file: 'music/", "file: '../music/")
 
 s = s.replace('"three": "https://fastly.jsdelivr.net/npm/three@0.160.0/build/three.module.js"',
               '"three": "./vendor/three.module.js"')

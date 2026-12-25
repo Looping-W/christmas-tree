@@ -30,7 +30,7 @@ function fixture(hz) {
       now+=1000/hz;
     }
   }
-  return {calls,ctx,feed,classify};
+  return {calls,ctx,feed,classify,reset:()=>hands.clear()};
 }
 const hand=(pose,x=.4,side='Right')=>({
   pose,side,x:x*1000,y:350,width:.1,pinch:pose==='pinch',
@@ -53,9 +53,31 @@ for (const hz of [9,14,18]) {
   feed([left,hand('palm',.78)],300);
   assert.ok(Math.abs(ctx.goal)<.001);
   assert.deepEqual(calls,['snow'],'双掌开合不能误触比心或单掌动作');
-  const heart=[left,right].map(h=>({...h,tip:{x:.5,y:.36},thumb:{x:.5,y:.44}}));
-  feed(heart,820);assert.deepEqual(calls,['snow']);
-  feed(heart,400);assert.deepEqual(calls,['snow','wish']);
+  for (const side of ['Left','Right']) {
+    const p=fixture(hz),point=hand('point',.4,side);
+    p.feed([point],950);
+    assert.ok(p.ctx.held>0);
+    p.feed([],400);
+    assert.equal(p.ctx.held,0);
+    p.feed([point],1400);
+    assert.deepEqual(p.calls,[]);
+    p.feed([point],200);
+    p.feed([point],1800);
+    assert.deepEqual(p.calls,['wish']);
+    const down={...point,tip:{x:.4,y:.65}};
+    p.feed([down],1800);
+    assert.deepEqual(p.calls,['wish']);
+  }
+  const start=fixture(hz),point=hand('point');
+  start.ctx.phase='STANDBY';
+  start.ctx.change=phase=>{start.ctx.phase=phase;start.reset()};
+  start.feed([point],600);
+  assert.equal(start.ctx.phase,'BIRTH');
+  start.reset();start.ctx.phase='EXPLORE';
+  start.feed([point],2000);
+  assert.deepEqual(start.calls,[],'点亮时持续举手不能直接许愿');
+  start.feed([],400);start.feed([point],1800);
+  assert.deepEqual(start.calls,['wish']);
 
   const a=fixture(hz);
   a.ctx.hover='star';

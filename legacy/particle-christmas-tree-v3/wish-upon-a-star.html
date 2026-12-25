@@ -36,6 +36,10 @@ h2{font-style:italic;font-size:clamp(32px,min(7.8vw,12vh),132px)}
 #controls{right:var(--pad);display:grid;gap:3px;justify-items:end}
 #left{left:var(--pad)}
 #controls button,#camera{display:flex;align-items:center;gap:8px;font-size:12px;text-shadow:inherit}
+#transport{display:flex;align-items:center;color:var(--gold);font:12px Georgia,serif;font-variant-numeric:tabular-nums}
+#transport button{justify-content:center;width:36px}
+#transport button:focus-visible{outline-offset:-2px}
+#transport svg{width:14px;height:14px}
 svg{height:17px;width:17px;flex:none}
 .switch:after{content:"";width:5px;height:5px;box-shadow:0 0 0 1px #c1cde0;margin-left:2px}
 .switch[aria-pressed=true]:after{background:var(--gold);box-shadow:0 0 0 1px var(--gold)}
@@ -76,6 +80,16 @@ svg{height:17px;width:17px;flex:none}
   <div id="left" class="corner"><button id="camera"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M188,48a27.75,27.75,0,0,0-12,2.71V44a28,28,0,0,0-54.65-8.6A28,28,0,0,0,80,60v64l-3.82-6.13a28,28,0,0,0-48.6,27.82c16,33.77,28.93,57.72,43.72,72.69C86.24,233.54,103.2,240,128,240a88.1,88.1,0,0,0,88-88V76A28,28,0,0,0,188,48Zm12,104a72.08,72.08,0,0,1-72,72c-20.38,0-33.51-4.88-45.33-16.85C69.44,193.74,57.26,171,41.9,138.58a6.36,6.36,0,0,0-.3-.58,12,12,0,0,1,20.79-12,1.76,1.76,0,0,0,.14.23l18.67,30A8,8,0,0,0,96,152V60a12,12,0,0,1,24,0v60a8,8,0,0,0,16,0V44a12,12,0,0,1,24,0v76a8,8,0,0,0,16,0V76a12,12,0,0,1,24,0Z"/></svg>开启手势</button></div>
   <nav id="controls" class="corner">
     <button class="switch" id="music" aria-pressed="true"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M212.92,17.69a8,8,0,0,0-6.86-1.45l-128,32A8,8,0,0,0,72,56V166.08A36,36,0,1,0,88,196V110.25l112-28v51.83A36,36,0,1,0,216,164V24A8,8,0,0,0,212.92,17.69ZM52,216a20,20,0,1,1,20-20A20,20,0,0,1,52,216ZM88,93.75V62.25l112-28v31.5ZM180,184a20,20,0,1,1,20-20A20,20,0,0,1,180,184Z"/></svg>音乐</button>
+    <div id="transport" role="group" aria-label="切换曲目">
+        <!-- Phosphor Icons · SkipBack / SkipForward (fill), MIT -->
+        <button id="prevTrack" type="button" title="上一首" aria-label="上一首">
+          <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M208,47.88V208.12a16,16,0,0,1-24.43,13.43L64,146.77V216a8,8,0,0,1-16,0V40a8,8,0,0,1,16,0v69.23L183.57,34.45A15.95,15.95,0,0,1,208,47.88Z"/></svg>
+        </button>
+        <span><b id="trackNo">01</b> / 04</span>
+        <button id="nextTrack" type="button" title="下一首" aria-label="下一首">
+          <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M208,40V216a8,8,0,0,1-16,0V146.77L72.43,221.55A15.95,15.95,0,0,1,48,208.12V47.88A15.95,15.95,0,0,1,72.43,34.45L192,109.23V40a8,8,0,0,1,16,0Z"/></svg>
+        </button>
+    </div>
     <button class="switch" id="sound" aria-pressed="true"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M155.51,24.81a8,8,0,0,0-8.42.88L77.25,80H32A16,16,0,0,0,16,96v64a16,16,0,0,0,16,16H77.25l69.84,54.31A8,8,0,0,0,160,224V32A8,8,0,0,0,155.51,24.81ZM32,96H72v64H32ZM144,207.64,88,164.09V91.91l56-43.55Zm54-106.08a40,40,0,0,1,0,52.88,8,8,0,0,1-12-10.58,24,24,0,0,0,0-31.72,8,8,0,0,1,12-10.58ZM248,128a79.9,79.9,0,0,1-20.37,53.34,8,8,0,0,1-11.92-10.67,64,64,0,0,0,0-85.33,8,8,0,1,1,11.92-10.67A79.83,79.83,0,0,1,248,128Z"/></svg>音效</button>
     <button class="switch" id="snow" aria-pressed="true"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M223.77,150.09a8,8,0,0,1-5.86,9.68l-24.64,6,6.46,24.11a8,8,0,0,1-5.66,9.8A8.25,8.25,0,0,1,192,200a8,8,0,0,1-7.72-5.93l-7.72-28.8L136,141.86v46.83l21.66,21.65a8,8,0,0,1-11.32,11.32L128,203.31l-18.34,18.35a8,8,0,0,1-11.32-11.32L120,188.69V141.86L79.45,165.27l-7.72,28.8A8,8,0,0,1,64,200a8.25,8.25,0,0,1-2.08-.27,8,8,0,0,1-5.66-9.8l6.46-24.11-24.64-6a8,8,0,0,1,3.82-15.54l29.45,7.23L112,128,71.36,104.54l-29.45,7.23A7.85,7.85,0,0,1,40,112a8,8,0,0,1-1.91-15.77l24.64-6L56.27,66.07a8,8,0,0,1,15.46-4.14l7.72,28.8L120,114.14V67.31L98.34,45.66a8,8,0,0,1,11.32-11.32L128,52.69l18.34-18.35a8,8,0,0,1,11.32,11.32L136,67.31v46.83l40.55-23.41,7.72-28.8a8,8,0,0,1,15.46,4.14l-6.46,24.11,24.64,6A8,8,0,0,1,216,112a7.85,7.85,0,0,1-1.91-.23l-29.45-7.23L144,128l40.64,23.46,29.45-7.23A8,8,0,0,1,223.77,150.09Z"/></svg>飘雪</button>
     <button id="replay" hidden>重播</button>
@@ -511,6 +525,9 @@ const CONFIG={starFall:1.2,spiralDur:3.6,dockDur:.7,cometDur:1.45};
     function load(i) {
       if (dead) return;
       idx = ((i % TRACKS.length) + TRACKS.length) % TRACKS.length;
+      $('trackNo').textContent = String(idx + 1).padStart(2, '0');
+      showTitle();
+      shownIdx = idx;
       ensure().src = TRACKS[idx].file;
       tryPlay();
     }
@@ -580,6 +597,7 @@ const CONFIG={starFall:1.2,spiralDur:3.6,dockDur:.7,cometDur:1.45};
         else if (p === 'REGROUP') { want = true;  target = VOL;            tau = 0.30; }
         else if (p === 'RESET')   { want = true;  target = 0;              tau = 0.45; }
       },
+      previous: function () { load(idx - 1); },
       next: function () { load(idx + 1); },
       suspend: function () { if (audio && !audio.paused) audio.pause(); },
       resume: function () { tryPlay(); }
@@ -1156,7 +1174,7 @@ function change(next){
   canvas.setAttribute('aria-label',({STANDBY:'轻点唤醒星光',BIRTH:'星落成树',EXPLORE:'拖动旋转，长按树身展开星尘',DUST:'按住聚光，轻点合树',WISH:'星愿时刻'})[next]);
   $('start').hidden=$('note').hidden=!standby;
   $('replay').hidden=standby;$('skip').hidden=!play;$('help').hidden=play;
-  $('hint').textContent=next==='EXPLORE'?'拖动旋转　·　长按树身展开星尘':next==='DUST'?'横拖开合　·　轻点重新成树':'';
+  $('hint').textContent=next==='EXPLORE'?(stream?'食指朝上，保持 1.5 秒许愿':'拖动旋转　·　长按树身展开星尘'):next==='DUST'?'横拖开合　·　轻点重新成树':'';
   if(next==='EXPLORE')MUSIC.phase('TREE');
   if(play){
     SFX.cancel();cancelInputs();hover='';lastComet=-10;show('');
@@ -1266,7 +1284,9 @@ function renderStory(dt){
   if(birth&&a<2.1)U.impact.value=screenAt(new V(0,.08,0)).y/H;
   const idleY=aim+dist*.171;
   star.position.set(0,(idleY+.05*sin(time*1.6))*(1-travel)+.08*travel+6.07*dock+4.4*up-5.93*smooth(.12,.94,q),0);
-  const starSize=(.39+.015*sin(time*1.7))*(1-.78*travel+.78*dock)*(1-.68*q)
+  const pointing=phase==='EXPLORE'&&hands.mode.endsWith('point')&&hands.ms>0;
+  const pulse=pointing ? .04*(1+sin(time*7)) : 0;
+  const starSize=(.39+.015*sin(time*1.7)+pulse)*(1-.78*travel+.78*dock)*(1-.68*q)
     *(1+(hover==='star'?.11:0)+held*.24)*(1-.99*smooth(5.5,6.1,a)*(wish?1-smooth(14.5,15.5,a):0));
   star.scale.setScalar(starSize);star.rotation.y=.34*sin(time*.9)+tau*(travel+dock);
   star.rotation.z=.055*sin(time*.8);
@@ -1407,13 +1427,8 @@ function classify(lm,side,ratio,prior){
   const x=clamp((v.x/ratio-.1)/.8)*W,y=clamp((v.y-.1)/.8)*H;
   return {side,wrist,tip,thumb,center,width,pinch,pose,x,y};
 }
-function isHeart(a,b,w){
-  return dist2(a.tip,b.tip)<.62*w&&dist2(a.thumb,b.thumb)<.63*w
-    &&min(a.thumb.y,b.thumb.y)>max(a.tip.y,b.tip.y)+.3*w
-    &&dist2(a.center,b.center)>1.05*w&&dist2(a.center,b.center)<3.25*w;
-}
 class HandInput{
-  constructor(){this.clear()}
+  constructor(){this.pointLocked=false;this.clear()}
   clear(){
     this.mode='';this.last=0;this.prev=[];this.ms=0;this.fired=false;this.lost=false;
     this.twoUntil=0;this.muteUntil=0;
@@ -1425,10 +1440,13 @@ class HandInput{
   update(list,now){
     if(this.last&&now-this.last>200){
       const freeze=this.mode==='spread';
+      this.pointLocked=false;
       this.stop();
       if(freeze)goal=q;
     }
     if(!list.length){this.lost=true;handCursor.hidden=true;return}
+    const pointing=list.some(hand=>hand.pose==='point'&&hand.center.y-hand.tip.y>.4*dist2(hand.center,hand.tip));
+    if(!pointing)this.pointLocked=false;
     const dt=this.lost?0:min(125,now-this.last);
     this.last=now;this.lost=false;
     if(!unlocked()&&phase!=='STANDBY'||now<this.muteUntil)return;
@@ -1437,23 +1455,18 @@ class HandInput{
       this.twoUntil=now+260;
       handCursor.hidden=true;
       const w=(a.width+b.width)*.5,span=dist2(a.center,b.center)/w;
-      const heart=isHeart(a,b,w);
-      const mode=this.mode==='spread'&&span<1.25&&a.pose==='palm'&&b.pose==='palm'?'spread':
-        heart&&phase==='EXPLORE'?'heart':a.pinch&&b.pinch?'zoom':
+      const mode=a.pinch&&b.pinch?'zoom':
         a.pose==='palm'&&b.pose==='palm'?'spread':'';
       if(mode!==this.mode){
         this.stop();this.mode=mode;this.span=span;this.q=goal;this.zoom=zoom;return;
       }
       this.ms+=dt;
-      if(mode==='heart'){
-        held=clamp(this.ms/1000);
-        if(this.ms>=1000&&!this.fired){this.fired=true;wish()}
-      }else if(mode==='zoom'&&this.ms>110)zoomTo(this.zoom*span/max(.2,this.span));
+      if(mode==='zoom'&&this.ms>110)zoomTo(this.zoom*span/max(.2,this.span));
       else if(mode==='spread'&&this.ms>110&&abs(span-this.span)>.055)spread(this.q+(span-this.span)/3);
       return;
     }
     if(now<this.twoUntil)return;
-    if(['heart','zoom','spread'].includes(this.mode)){this.stop();return}
+    if(['zoom','spread'].includes(this.mode)){this.stop();return}
     const {x,y,pose,side}=a;
     handCursor.hidden=false;handCursor.style.left=x+'px';handCursor.style.top=y+'px';
     aimAt(x,y);
@@ -1468,6 +1481,10 @@ class HandInput{
       }
       this.stop();handCursor.hidden=false;this.mode=key;this.x=x;this.y=y;this.target=hover;
       this.angle=angle;this.moved=false;this.prevX=x;return;
+    }
+    if(pose==='point'&&phase==='EXPLORE'&&(this.pointLocked||!pointing)){
+      this.ms=0;held=0;
+      return;
     }
     this.ms+=dt;
     if(hypot(x-this.x,y-this.y)>max(27,W*.045))this.moved=true;
@@ -1486,7 +1503,16 @@ class HandInput{
       }
       return;
     }
-    if(phase==='STANDBY'&&pose==='point'&&this.ms>=300)change('BIRTH');
+    if(pose==='point'){
+      // 点亮和许愿都会清空输入，持续举手时保留锁，直到食指放下。
+      if(phase==='STANDBY'&&this.ms>=300){
+        this.pointLocked=true;change('BIRTH');
+      }else if(phase==='EXPLORE'){
+        held=clamp((this.ms-500)/1000);
+        if(this.ms>=1500){this.pointLocked=true;wish()}
+      }
+      return;
+    }
     else if(phase==='DUST'&&pose==='fist'&&this.ms>=320)use('dust');
     else if(phase==='EXPLORE'){
       if(side==='Right'&&pose==='thumb'&&this.ms>=300)use('sky',x,clamp(y,H*.15,H*.58));
@@ -1505,7 +1531,8 @@ function stopCamera(){
   cameraJob++;loading=false;
   if(stream)for(const track of stream.getTracks())track.stop();
   video.srcObject=stream=null;preview.hidden=true;lastVideo=-1;
-  camText.textContent='开启手势';hands.stop();hands.clear();wake();
+  camText.textContent='开启手势';hands.stop();hands.clear();hands.pointLocked=false;wake();
+  if(phase==='EXPLORE')$('hint').textContent='拖动旋转　·　长按树身展开星尘';
 }
 async function loadModel(){
   const url='https://fastly.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
@@ -1537,7 +1564,8 @@ camButton.onclick=async()=>{
       if(id!==cameraJob){result.close();return}
       model=result;
     }
-    loading=false;SFX.uiOn();show('伸出食指定位，捏合选中');
+    loading=false;SFX.uiOn();show('食指朝上许愿，捏合选中');
+    if(phase==='EXPLORE')$('hint').textContent='食指朝上，保持 1.5 秒许愿';
   }catch(e){
     if(id!==cameraJob)return;
     stopCamera();show(e.name==='NotAllowedError'?'摄像头未获授权，仍可点按游玩':'手势启动失败，请检查摄像头和网络',4500);
@@ -1599,7 +1627,7 @@ function guide(hand){
     ['流光','轻点树顶星','捏一下星星，或右手伸出食指和中指'],
     ['飘雪 / 风','点飘雪开关 / 横拖天空','左手张掌停留，再左右挥动'],
     ['礼物','点蓝盒切换飘雪，紫盒切换星河','指向礼盒，短捏后松开'],
-    ['许愿','长按星星或点红盒','双手比心一秒，或捏住星星'],
+    ['许愿','长按星星或点红盒','任一手食指朝上保持 1.5 秒，或捏住星星'],
     ['展开星尘','长按树身松开，或长按后横拖控制进度','双掌拉开，或右手在树身张掌停留'],
     ['拨动 / 聚光','充分展开后滑动，按住聚光，松手释放','移动手掌，捏住聚光，松开释放'],
     ['收拢','轻点星尘，或向左拖底部星光','握拳或双掌靠拢']
@@ -1614,6 +1642,8 @@ $('close').onclick=()=>$('panel').close();
 $('panel').onclose=wake;
 $('mouseGuide').onclick=()=>guide(false);$('handGuide').onclick=()=>guide(true);
 $('music').onclick=()=>{MUSIC.setOn(!MUSIC.on);$('music').setAttribute('aria-pressed',MUSIC.on)};
+$('prevTrack').onclick=MUSIC.previous;
+$('nextTrack').onclick=MUSIC.next;
 $('sound').onclick=()=>{SFX.setOn(!SFX.on);$('sound').setAttribute('aria-pressed',SFX.on);if(SFX.on)SFX.tick(false)};
 $('snow').onclick=toggleSnow;
 $('skip').onclick=()=>{SFX.cancel();back()};$('start').onclick=$('replay').onclick=()=>change('BIRTH');
